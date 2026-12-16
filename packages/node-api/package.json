@@ -1,0 +1,13 @@
+{
+  "name": "@notch/node-api",
+  "version": "0.1.2",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "bun check",
+    "build": "bun build ./src/index.ts --outdir ./dist --target bun"
+  }
+}

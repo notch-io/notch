@@ -16,6 +16,7 @@
       },
       "dependencies": {
         "@notch/core": "workspace:*",
+        "@notch/node-api": "workspace:*",
         "@notch/workflow": "workspace:*",
       },
     },
@@ -26,6 +27,10 @@
         "@notch/workflow": "workspace:*",
       },
     },
+    "packages/node-api": {
+      "name": "@notch/node-api",
+      "version": "0.1.2",
+    },
     "packages/workflow": {
       "name": "@notch/workflow",
       "version": "0.1.2",
@@ -35,6 +40,8 @@
     "@notch/cli": ["@notch/cli@workspace:packages/cli"],
 
     "@notch/core": ["@notch/core@workspace:packages/core"],
+
+    "@notch/node-api": ["@notch/node-api@workspace:packages/node-api"],
 
     "@notch/workflow": ["@notch/workflow@workspace:packages/workflow"],
 

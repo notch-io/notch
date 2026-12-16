@@ -5,7 +5,6 @@
  */
 
 import {
-  evaluateExpression,
   type IBinaryJson,
   type ICompiledNode,
   type IExecuteData,
@@ -16,6 +15,7 @@ import {
   resolvePairedItem,
 } from "@notch/workflow";
 import { fromBinaryJson, toBinaryJson } from "./BinaryHelpers.ts";
+import { evaluateParameterTree } from "./ParameterResolver.ts";
 
 /** Options required to construct an `ExecuteContext`. */
 export interface IExecuteContextOptions {
@@ -113,24 +113,7 @@ export class ExecuteContext implements IExecuteFunctions {
         ),
     };
 
-    const resolveValue = (val: unknown): unknown => {
-      if (typeof val === "string") {
-        return evaluateExpression(val, exprContext);
-      }
-      if (Array.isArray(val)) {
-        return val.map((entry) => resolveValue(entry));
-      }
-      if (typeof val === "object" && val !== null) {
-        const out: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(val)) {
-          out[k] = resolveValue(v);
-        }
-        return out;
-      }
-      return val;
-    };
-
-    const evaluated = resolveValue(raw);
+    const evaluated = evaluateParameterTree(raw, exprContext);
     return (evaluated === undefined ? fallbackValue : evaluated) as T;
   }
 

@@ -35,29 +35,28 @@ export class ExecutionQueue {
   }
 
   /**
-   * Enqueues a workflow run task, rejecting immediately if the queue is full
-   * or draining.
+   * Synchronously attempts to enqueue a task without throwing or returning a rejected promise.
    *
    * @param task - Async workflow run function.
-   * @returns Promise resolving to the task's result.
+   * @returns Admission result with `promise` when accepted, or rejection `reason`.
    */
-  enqueue<T>(task: () => Promise<T>): Promise<T> {
+  tryEnqueue<T>(
+    task: () => Promise<T>,
+  ):
+    | { accepted: true; promise: Promise<T> }
+    | { accepted: false; reason: "draining" | "full" } {
     if (this.draining) {
-      return Promise.reject(new Error("ExecutionQueue is draining"));
+      return { accepted: false, reason: "draining" };
     }
 
     if (
       this.activeCount >= this.maxConcurrentRuns &&
       this.pending.length >= this.maxQueueSize
     ) {
-      return Promise.reject(
-        new Error(
-          `ExecutionQueue capacity exceeded (maxQueueSize=${this.maxQueueSize})`,
-        ),
-      );
+      return { accepted: false, reason: "full" };
     }
 
-    return new Promise<T>((resolve, reject) => {
+    const promise = new Promise<T>((resolve, reject) => {
       this.pending.push({
         fn: task as () => Promise<unknown>,
         resolve: resolve as (value: unknown) => void,
@@ -65,6 +64,29 @@ export class ExecutionQueue {
       });
       this.pump();
     });
+
+    return { accepted: true, promise };
+  }
+
+  /**
+   * Enqueues a workflow run task, rejecting immediately if the queue is full
+   * or draining.
+   *
+   * @param task - Async workflow run function.
+   * @returns Promise resolving to the task's result.
+   */
+  enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const admission = this.tryEnqueue(task);
+    if (!admission.accepted) {
+      return Promise.reject(
+        new Error(
+          admission.reason === "draining"
+            ? "ExecutionQueue is draining"
+            : `ExecutionQueue capacity exceeded (maxQueueSize=${this.maxQueueSize})`,
+        ),
+      );
+    }
+    return admission.promise;
   }
 
   /**

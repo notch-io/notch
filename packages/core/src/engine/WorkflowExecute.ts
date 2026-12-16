@@ -179,9 +179,13 @@ export class WorkflowExecute {
     const remainingConsumers = new Map<string, number>();
     const backRefHolders = new Map<string, Set<string>>();
 
+    let retainAllForLineage = false;
     for (const [name, compiled] of workflow.nodes.entries()) {
       remainingConsumers.set(name, compiled.consumerCount);
       backRefHolders.set(name, new Set(compiled.backReferencedBy));
+      if (compiled.backReferencedBy.length > 0) {
+        retainAllForLineage = true;
+      }
     }
 
     const startNodeNames = options.startNode
@@ -382,6 +386,7 @@ export class WorkflowExecute {
           nodeOutputs,
           nodeSources,
           evictedNodes,
+          retainAllForLineage,
         );
 
         await logWriter?.appendStep({
@@ -486,6 +491,7 @@ export class WorkflowExecute {
         node: compiled,
         mode: "manual",
         abortSignal: runtime.abortSignal,
+        creds: runtime.creds,
         onEmit: (data) => {
           if (emitted === undefined) {
             emitted = data;
@@ -715,6 +721,7 @@ export class WorkflowExecute {
     nodeOutputs: Map<string, INodeExecutionData[]>,
     nodeSources: Map<string, (ISourceData | null)[]>,
     evictedNodes: string[],
+    retainAllForLineage: boolean,
   ): void {
     const touchedUpstreams = new Set<string>();
 
@@ -732,6 +739,10 @@ export class WorkflowExecute {
       if (holders.delete(currentNodeName)) {
         touchedUpstreams.add(upstreamName);
       }
+    }
+
+    if (retainAllForLineage) {
+      return;
     }
 
     for (const upstreamName of touchedUpstreams) {

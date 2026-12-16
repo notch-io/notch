@@ -11,6 +11,10 @@ import type {
   JsonValue,
   TriggerMode,
 } from "@notch/workflow";
+import {
+  createStaticExpressionContext,
+  evaluateParameterTree,
+} from "./ParameterResolver.ts";
 
 /** Options required to construct a `TriggerContext`. */
 export interface ITriggerContextOptions {
@@ -24,6 +28,10 @@ export interface ITriggerContextOptions {
   onError: (error: Error) => void;
   /** Cancellation signal aborted on shutdown or unregister. */
   abortSignal: AbortSignal;
+  /** Credentials/secrets map for static parameter expressions. */
+  creds?: Record<string, JsonValue>;
+  /** Environment variables map for static parameter expressions. */
+  env?: Record<string, string | undefined>;
 }
 
 /**
@@ -53,7 +61,14 @@ export class TriggerContext implements ITriggerFunctions {
     fallbackValue?: T,
   ): T {
     const raw = this.options.node.definition.params?.[parameterName];
-    return (raw === undefined ? fallbackValue : raw) as T;
+    if (raw === undefined) {
+      return fallbackValue as T;
+    }
+    const evaluated = evaluateParameterTree(
+      raw,
+      createStaticExpressionContext(this.options.creds, this.options.env),
+    );
+    return (evaluated === undefined ? fallbackValue : evaluated) as T;
   }
 
   /** @inheritdoc */

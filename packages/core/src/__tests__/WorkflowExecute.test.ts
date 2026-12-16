@@ -263,4 +263,78 @@ describe("WorkflowExecute", () => {
     });
     expect(canceled.status).toBe("canceled");
   });
+
+  it("retains intermediate outputs for A->B->C->D when $('A').item is used (T-008)", async () => {
+    const registry = new NodeRegistry();
+    registry.register(
+      {
+        name: "manual",
+        description: "Trigger",
+        kind: "trigger",
+        inputs: [],
+        outputs: ["main"],
+        params: {},
+        runs: { main: "code/index.ts" },
+      },
+      {
+        async execute() {
+          return [this.getInputData(0)];
+        },
+      },
+    );
+    registry.register(
+      {
+        name: "pass",
+        description: "Pass-through",
+        kind: "action",
+        inputs: ["main"],
+        outputs: ["main"],
+        params: { val: { type: "string" } },
+        runs: { main: "code/index.ts" },
+      },
+      {
+        async execute() {
+          const items = this.getInputData(0);
+          return [
+            items.map((item, idx) => ({
+              json: {
+                ...item.json,
+                read: this.getNodeParameter("val", idx, ""),
+              },
+              pairedItem: { item: idx },
+            })),
+          ];
+        },
+      },
+    );
+
+    const compiled = compileWorkflowDefinition(
+      {
+        name: "deep-lineage",
+        nodes: [
+          { name: "A", type: "manual" },
+          { name: "B", type: "pass" },
+          { name: "C", type: "pass" },
+          {
+            name: "D",
+            type: "pass",
+            params: { val: "={{ $('A').item.json.v }}" },
+          },
+        ],
+        connections: [
+          { from: "A", to: "B" },
+          { from: "B", to: "C" },
+          { from: "C", to: "D" },
+        ],
+      },
+      (t) => registry.getSchema(t),
+    );
+
+    const engine = new WorkflowExecute(registry);
+    const res = await engine.run(compiled, {
+      initialData: [[{ json: { v: "a" } }, { json: { v: "b" } }]],
+    });
+    expect(res.ok).toBe(true);
+    expect(res.data[0]?.map((item) => item.json.read)).toEqual(["a", "b"]);
+  });
 });

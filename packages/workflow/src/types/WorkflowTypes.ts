@@ -378,6 +378,8 @@ export interface ITriggerFunctions {
 export interface IWebhookFunctions {
   /** Returns the parsed request body. */
   getBodyData(): JsonValue;
+  /** Returns the raw, unmodified request body bytes. */
+  getRawBody(): Uint8Array;
   /** Returns normalized lowercase request headers. */
   getHeaderData(): Record<string, string>;
   /** Returns parsed URL query parameters. */

@@ -4,11 +4,22 @@
  * @module @notch/core/context
  */
 
+import { timingSafeEqual } from "node:crypto";
 import type {
   ICompiledNode,
   IWebhookFunctions,
   JsonValue,
 } from "@notch/workflow";
+import {
+  createStaticExpressionContext,
+  evaluateParameterTree,
+} from "./ParameterResolver.ts";
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const hashA = new Bun.CryptoHasher("sha256").update(a).digest();
+  const hashB = new Bun.CryptoHasher("sha256").update(b).digest();
+  return timingSafeEqual(hashA, hashB);
+}
 
 /** Options required to construct a `WebhookContext`. */
 export interface IWebhookContextOptions {
@@ -16,12 +27,18 @@ export interface IWebhookContextOptions {
   node: ICompiledNode;
   /** Parsed request body. */
   body: JsonValue;
+  /** Raw unmodified request body bytes. */
+  rawBody?: Uint8Array;
   /** Lowercased HTTP request headers. */
   headers: Record<string, string>;
   /** Parsed URL query parameters. */
   query: Record<string, string>;
   /** Cancellation signal for the incoming request. */
   abortSignal: AbortSignal;
+  /** Credentials/secrets map for static parameter expressions. */
+  creds?: Record<string, JsonValue>;
+  /** Environment variables map for static parameter expressions. */
+  env?: Record<string, string | undefined>;
 }
 
 /**
@@ -33,6 +50,18 @@ export class WebhookContext implements IWebhookFunctions {
   /** @inheritdoc */
   getBodyData(): JsonValue {
     return this.options.body;
+  }
+
+  /** @inheritdoc */
+  getRawBody(): Uint8Array {
+    if (this.options.rawBody) {
+      return this.options.rawBody;
+    }
+    const text =
+      typeof this.options.body === "string"
+        ? this.options.body
+        : JSON.stringify(this.options.body ?? "");
+    return new TextEncoder().encode(text);
   }
 
   /** @inheritdoc */
@@ -52,20 +81,17 @@ export class WebhookContext implements IWebhookFunctions {
     secret: string,
     algorithm: "sha256" | "sha512" = "sha256",
   ): boolean {
+    if (!secret) {
+      return false;
+    }
     const hasher = new Bun.CryptoHasher(algorithm, secret);
     hasher.update(rawBody);
     const expectedHex = hasher.digest("hex");
-    const normalizedSig = signature.replace(/^sha(?:256|512)=/i, "").trim();
-
-    if (expectedHex.length !== normalizedSig.length) {
-      return false;
-    }
-
-    let diff = 0;
-    for (let i = 0; i < expectedHex.length; i++) {
-      diff |= expectedHex.charCodeAt(i) ^ normalizedSig.charCodeAt(i);
-    }
-    return diff === 0;
+    const normalizedSig = signature
+      .replace(/^sha(?:256|512)=/i, "")
+      .trim()
+      .toLowerCase();
+    return constantTimeEqual(expectedHex, normalizedSig);
   }
 
   /** @inheritdoc */
@@ -74,7 +100,14 @@ export class WebhookContext implements IWebhookFunctions {
     fallbackValue?: T,
   ): T {
     const raw = this.options.node.definition.params?.[parameterName];
-    return (raw === undefined ? fallbackValue : raw) as T;
+    if (raw === undefined) {
+      return fallbackValue as T;
+    }
+    const evaluated = evaluateParameterTree(
+      raw,
+      createStaticExpressionContext(this.options.creds, this.options.env),
+    );
+    return (evaluated === undefined ? fallbackValue : evaluated) as T;
   }
 
   /** @inheritdoc */

@@ -152,21 +152,53 @@ flowchart LR
   </picture>
 </p>
 
-See [examples/news.yaml](examples/news.yaml) (5-minute RSS-to-Discord automation) and [examples/invalid-automation.yaml](examples/invalid-automation.yaml) (compile-time typo & hint demo).
+See [examples/news.yaml](examples/news.yaml) (5-minute RSS-to-Discord automation), [examples/system-health-audit.yaml](examples/system-health-audit.yaml) (14-node telemetry pipeline), and [examples/invalid-automation.yaml](examples/invalid-automation.yaml) (compile-time typo & hint demo).
+
+**Install the CLI:**
 
 ```bash
-bun install
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/notch-io/notch/main/installer/install.sh | sh
 
-# Run a workflow once
-bun run packages/cli/src/index.ts run /abs/path/to/examples/news.yaml
+# Termux (Android)
+curl -fsSL https://raw.githubusercontent.com/notch-io/notch/main/installer/install.termux.sh | sh
 
-# Add to ~/.notch/registry.json and serve webhooks/schedules on 127.0.0.1
-bun run packages/cli/src/index.ts add /abs/path/to/examples/news.yaml
-bun run packages/cli/src/index.ts serve --port 5679 --concurrency 10
-bun run packages/cli/src/index.ts logs news-to-discord
+# Pin a specific release tag with --version
+curl -fsSL https://raw.githubusercontent.com/notch-io/notch/main/installer/install.sh | sh -s -- --version v0.1.0
 ```
 
-Want to contribute or build a new node? Read [CONTRIBUTING.md](CONTRIBUTING.md).
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/notch-io/notch/main/installer/install.ps1 | iex
+```
+
+**Run & manage workflows:**
+
+```bash
+notch --version
+
+# Run a workflow once
+notch run /abs/path/to/examples/system-health-audit.yaml
+
+# Register, start the 127.0.0.1 daemon, and inspect running workflows & logs
+notch add /abs/path/to/examples/news.yaml
+notch serve --port 5679 --concurrency 10
+notch workflow
+notch logs news-to-discord
+```
+
+<details>
+<summary>Or run from source with Bun</summary>
+
+```bash
+git clone https://github.com/notch-io/notch.git && cd notch
+bun install
+bun run packages/cli/src/index.ts run /abs/path/to/examples/news.yaml
+```
+
+</details>
+
+Want to contribute or build a new node? Read [CONTRIBUTING.md](CONTRIBUTING.md) and [ADDING-NODES.md](packages/nodes-base/ADDING-NODES.md).
 
 ---
 

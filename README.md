@@ -99,10 +99,10 @@ export default {
 
 ```bash
 # Project-local
-npx skills add sapirrior/notch --skill notch
+npx skills add notch-io/notch --skill notch
 
 # Or global across all projects
-npx skills add sapirrior/notch --skill notch --global
+npx skills add notch-io/notch --skill notch --global
 ```
 
 **2. Tell your AI what you need:**

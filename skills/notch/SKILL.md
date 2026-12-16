@@ -83,7 +83,7 @@ Notch validates workflows **before any node runs** and formats failures with `at
 
 ## 3. Using the `notch` CLI
 
-Install this skill via `npx skills add sapirrior/notch --skill notch`.
+Install this skill via `npx skills add notch-io/notch --skill notch`.
 Run CLI commands via `notch` (or `bun run packages/cli/src/index.ts` in the repo):
 
 | Command | Purpose |

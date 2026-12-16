@@ -1,0 +1,31 @@
+# Example Invalid Notch Workflow
+#
+# Demonstrates Notch's compile-time validation and actionable `hint:` diagnostics.
+# Running this file fails immediately before any node executes:
+#
+#   bun run packages/cli/src/index.ts run /abs/path/to/examples/invalid-automation.yaml
+#
+# Other compile-time checks Notch enforces automatically:
+#   - Relative `log:` or `type: path` values
+#   - Graph cycles between nodes
+#   - Invalid `={{ ... }}` expressions or blocked `__proto__` / `constructor` access
+#   - Unknown `$('NodeName')` back-references or invalid output ports
+#   - Duplicate `webhook` routes or concurrent `files` write / `stateFile` collisions
+
+name: invalid-automation
+log: /tmp/notch-invalid-demo.log
+
+nodes:
+  - name: Start
+    type: manual
+
+  - name: FetchUser
+    type: httpRequest
+    params:
+      # Intentional typo ("urll" instead of "url") to trigger a `didYouMean` hint:
+      urll: https://api.example.com/users/1
+      method: GET
+
+connections:
+  - from: Start
+    to: FetchUser

@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <sub><a href="#why-notch">Why Notch</a> · <a href="#creativity">Creativity</a> · <a href="#under-the-hood">Under the hood</a> · <a href="#quick-start">Quick start</a></sub>
+  <sub><a href="#why-notch">Why Notch</a> · <a href="#creativity">Creativity</a> · <a href="#ai-native">AI-Native</a> · <a href="#under-the-hood">Under the hood</a> · <a href="#quick-start">Quick start</a></sub>
 </p>
 
 <br />
@@ -77,6 +77,38 @@ export default {
   },
 };
 ```
+
+<br />
+
+<a name="ai-native"></a>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/heading-ai-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/heading-ai-light.svg" />
+    <img src="assets/readme/heading-ai-light.svg" alt="Built for your AI" width="460" />
+  </picture>
+</p>
+
+<p align="center">
+  No drag-and-drop canvas for an LLM to fight. Flat YAML, declarative <code>action.yaml</code> schemas, and plain-text <code>.log</code> traces give coding agents a closed-loop workflow engine they can author, run, and self-heal.
+</p>
+
+**1. Install the Notch skill** into your project or global agent skills directory:
+
+```bash
+# Project-local (.agents/skills)
+mkdir -p .agents/skills && cp -r /abs/path/to/notch/skills/notch .agents/skills/notch
+
+# Or global (~/.gemini/config/skills)
+mkdir -p ~/.gemini/config/skills && cp -r /abs/path/to/notch/skills/notch ~/.gemini/config/skills/notch
+```
+
+**2. Tell your AI what you need:**
+
+> *"Use the `notch` skill to build a workflow that checks my RSS feed every 5 minutes, filters for AI releases, posts to `$secrets.discord.test`, tests it with `notch run`, and verifies the output in `notch logs`."*
+
+Your agent inspects `notch nodes info`, writes the YAML, validates it with `notch run`, reads `.log` on any failure, and registers it with `notch add`—no manual wiring required.
 
 <br />
 

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ExecutionLogWriter, redactLogValue } from "../logging/index.ts";
 
 describe("ExecutionLogWriter", () => {
-  const logDir = join("/tmp", `notch-log-test-${Date.now()}`);
+  const logDir = join(tmpdir(), `notch-log-test-${Date.now()}`);
   const logFile = join(logDir, "workflow.log");
 
   afterEach(async () => {

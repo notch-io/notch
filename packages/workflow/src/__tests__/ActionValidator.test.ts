@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   assertPathContainment,
@@ -9,7 +10,7 @@ import {
 } from "../validation/index.ts";
 
 describe("ActionValidator", () => {
-  const tempRoot = join("/tmp", `notch-validator-test-${Date.now()}`);
+  const tempRoot = join(tmpdir(), `notch-validator-test-${Date.now()}`);
   const insideDir = join(tempRoot, "node-pkg");
   const outsideDir = join(tempRoot, "outside");
 

@@ -8,9 +8,13 @@
     "packages/*"
   ],
   "scripts": {
-    "fmt": "bun fmt",
-    "fmt:check": "bun fmt --check",
+    "fmt": "bun fmt packages",
+    "fmt:check": "bun fmt --check packages",
     "check": "bun check",
+    "test": "bun test",
     "build": "bun run --workspaces --if-present build"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5"
   }
 }

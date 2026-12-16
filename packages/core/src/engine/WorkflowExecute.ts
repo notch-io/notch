@@ -17,7 +17,7 @@ import {
   type ISourceData,
   type JsonValue,
 } from "@notch/workflow";
-import { ExecuteContext } from "../context/index.ts";
+import { ExecuteContext, TriggerContext } from "../context/index.ts";
 import { ExecutionLogWriter } from "../logging/index.ts";
 import type { NodeRegistry } from "../registry/index.ts";
 
@@ -245,6 +245,7 @@ export class WorkflowExecute {
             abortSignal: controller.signal,
             nodeOutputs,
             nodeSources,
+            hasExplicitInitialData: options.initialData !== undefined,
           },
         );
 
@@ -354,6 +355,7 @@ export class WorkflowExecute {
       abortSignal: AbortSignal;
       nodeOutputs: Map<string, INodeExecutionData[]>;
       nodeSources: Map<string, (ISourceData | null)[]>;
+      hasExplicitInitialData: boolean;
     },
   ): Promise<{
     outputs?: INodeExecutionData[][];
@@ -363,17 +365,48 @@ export class WorkflowExecute {
     const nodeName = compiled.definition.name;
     const inputCounts = executeData.main.map((port) => port?.length ?? 0);
 
-    // Disabled or trigger/webhook pass-through when already seeded
+    // Disabled or already-seeded trigger/webhook pass-through
     if (
       compiled.definition.disabled ||
-      compiled.schema.kind === "trigger" ||
-      compiled.schema.kind === "webhook"
+      compiled.schema.kind === "webhook" ||
+      (compiled.schema.kind === "trigger" && runtime.hasExplicitInitialData)
     ) {
       const passThrough = executeData.main.map((port) => port ?? []);
       return {
         outputs: assignPairedItems(passThrough, inputCounts),
         skipped: compiled.definition.disabled ?? false,
       };
+    }
+
+    // One-shot trigger invocation (e.g. `manual` during `notch run`)
+    if (compiled.schema.kind === "trigger") {
+      const registeredTrigger = this.registry.get(compiled.definition.type);
+      if (!registeredTrigger?.implementation.trigger) {
+        const passThrough = executeData.main.map((port) => port ?? []);
+        return { outputs: assignPairedItems(passThrough, inputCounts) };
+      }
+
+      let emitted: INodeExecutionData[][] | undefined;
+      let triggerError: Error | undefined;
+      const ctx = new TriggerContext({
+        node: compiled,
+        abortSignal: runtime.abortSignal,
+        onEmit: (data) => {
+          if (emitted === undefined) {
+            emitted = data;
+          }
+        },
+        onError: (err) => {
+          triggerError = err;
+        },
+      });
+
+      const handle = await registeredTrigger.implementation.trigger.call(ctx);
+      await handle.closeFunction?.();
+      if (triggerError) {
+        return { error: normalizeError(triggerError, nodeName) };
+      }
+      return { outputs: emitted ?? [[]] };
     }
 
     const registered = this.registry.get(compiled.definition.type);

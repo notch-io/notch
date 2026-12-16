@@ -8,12 +8,31 @@
         "@types/bun": "^1.4.5",
       },
     },
+    "packages/core": {
+      "name": "@notch/core",
+      "version": "0.1.0",
+      "dependencies": {
+        "@notch/workflow": "workspace:*",
+      },
+    },
+    "packages/nodes-base": {
+      "name": "@notch/nodes-base",
+      "version": "0.1.0",
+      "dependencies": {
+        "@notch/core": "workspace:*",
+        "@notch/workflow": "workspace:*",
+      },
+    },
     "packages/workflow": {
       "name": "@notch/workflow",
       "version": "0.1.0",
     },
   },
   "packages": {
+    "@notch/core": ["@notch/core@workspace:packages/core"],
+
+    "@notch/nodes-base": ["@notch/nodes-base@workspace:packages/nodes-base"],
+
     "@notch/workflow": ["@notch/workflow@workspace:packages/workflow"],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],

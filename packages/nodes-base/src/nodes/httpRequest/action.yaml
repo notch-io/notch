@@ -1,0 +1,47 @@
+name: httpRequest
+description: Performs HTTP requests with timeout, AbortSignal, and inline IBinaryJson support.
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  url:
+    type: string
+    required: true
+    description: Target HTTP/HTTPS URL.
+  method:
+    type: enum
+    values:
+      - GET
+      - POST
+      - PUT
+      - PATCH
+      - DELETE
+      - HEAD
+    default: GET
+    description: HTTP request method.
+  headers:
+    type: record
+    required: false
+    description: Optional HTTP request headers.
+  body:
+    type: json
+    required: false
+    description: Optional JSON or string request body.
+  timeoutMs:
+    type: number
+    required: false
+    default: 15000
+    description: Per-request timeout in milliseconds.
+  responseFormat:
+    type: enum
+    values:
+      - auto
+      - json
+      - text
+      - binary
+    default: auto
+    description: How to decode the HTTP response body.
+runs:
+  main: code/index.ts

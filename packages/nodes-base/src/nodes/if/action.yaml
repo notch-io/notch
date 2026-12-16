@@ -1,0 +1,15 @@
+name: if
+description: Conditional router splitting items across true and false output ports.
+kind: router
+inputs:
+  - main
+outputs:
+  - "true"
+  - "false"
+params:
+  condition:
+    type: boolean
+    required: true
+    description: Boolean condition (typically an expression like ={{ $json.ok }}).
+runs:
+  main: code/index.ts

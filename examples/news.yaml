@@ -1,0 +1,57 @@
+# Example Notch Workflow: RSS News to Discord
+#
+# Fetches top stories every 5 minutes from an RSS feed and posts each one
+# to your Discord webhook stored in ~/.notch/secrets.yaml (discord.test).
+#
+# Usage:
+#   Run once:    bun run packages/cli/src/index.ts run /abs/path/to/examples/news.yaml
+#   Add daemon:  bun run packages/cli/src/index.ts add /abs/path/to/examples/news.yaml
+#   Start serve: bun run packages/cli/src/index.ts serve
+#   View logs:   bun run packages/cli/src/index.ts logs news-to-discord
+
+name: news-to-discord
+
+# All file paths in Notch must be absolute (so background daemons never depend on cwd).
+# Logs are automatically secret-redacted and rotated at 25 MB by default.
+log: /tmp/notch-news.log
+logMaxMB: 10
+
+nodes:
+  # 1. Trigger every 5 minutes (300,000 ms), and emit once immediately on startup.
+  #    Note: During one-shot `notch run`, Notch triggers this once and exits cleanly.
+  - name: Every5Minutes
+    type: schedule
+    params:
+      intervalMs: 300000
+      emitOnStart: true
+
+  # 2. Fetch the latest 3 entries from Hacker News RSS.
+  - name: ReadFeed
+    type: rssFeedRead
+    params:
+      url: https://hnrss.org/frontpage
+      limit: 3
+    retry:
+      retryOnFail: true
+      maxTries: 3
+      waitBetweenTries: 1000
+
+  # 3. Post each story to Discord using $secrets.discord.test from ~/.notch/secrets.yaml.
+  #    429 / 5xx responses are retried with exponential backoff; the webhook URL is
+  #    automatically masked as ***REDACTED*** in /tmp/notch-news.log.
+  - name: PostToDiscord
+    type: httpRequest
+    params:
+      url: "={{ $secrets.discord.test }}"
+      method: POST
+      body: "={{ { content: '**' + $json.title + '**\\n' + $json.link } }}"
+    retry:
+      retryOnFail: true
+      maxTries: 3
+      waitBetweenTries: 1000
+
+connections:
+  - from: Every5Minutes
+    to: ReadFeed
+  - from: ReadFeed
+    to: PostToDiscord

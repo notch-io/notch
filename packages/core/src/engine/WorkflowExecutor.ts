@@ -321,7 +321,9 @@ export class WorkflowExecutor {
           continue;
         }
 
-        const registered = this.registry.get(compiled.definition.type);
+        const registered = await this.registry.resolve(
+          compiled.definition.type,
+        );
 
         // Entry trigger or webhook node
         if (isEntry) {
@@ -329,7 +331,7 @@ export class WorkflowExecutor {
           if (
             !options.initialData &&
             compiled.schema.kind === "trigger" &&
-            registered?.implementation.start
+            registered?.implementation?.start
           ) {
             let captured: Item[] | undefined;
             const trigCtx = new TriggerContext({
@@ -396,7 +398,7 @@ export class WorkflowExecutor {
           continue;
         }
 
-        if (!registered?.implementation.run) {
+        if (!registered?.implementation?.run) {
           const msg = `Node type "${compiled.definition.type}" is missing a run() implementation`;
           nodesSummary.push({
             name: nodeName,

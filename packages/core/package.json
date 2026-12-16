@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@notch/node-api": "workspace:*",
     "@notch/workflow": "workspace:*"
   },
   "scripts": {

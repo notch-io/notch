@@ -24,6 +24,7 @@
       "name": "@notch/core",
       "version": "0.1.2",
       "dependencies": {
+        "@notch/node-api": "workspace:*",
         "@notch/workflow": "workspace:*",
       },
     },

@@ -1,0 +1,19 @@
+# Planning & local specs
+idea.md
+plan.md
+
+# Dependencies & build artifacts
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Logs & runtime state
+*.log
+.notch/
+
+# Environment & OS files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

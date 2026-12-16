@@ -1,0 +1,28 @@
+name: sort
+description: Sorts incoming items by a field or shuffles them randomly.
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  type:
+    type: enum
+    values:
+      - field
+      - random
+    default: field
+    description: Sort by field or random shuffle.
+  fieldName:
+    type: string
+    required: false
+    description: Dot-path field name to sort by when type is field.
+  order:
+    type: enum
+    values:
+      - ascending
+      - descending
+    default: ascending
+    description: Sort direction.
+runs:
+  main: code/index.ts

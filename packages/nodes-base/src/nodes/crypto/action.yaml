@@ -1,0 +1,45 @@
+name: crypto
+description: Performs SHA-256/512 hashing, HMAC signing, and UUID generation using Bun.CryptoHasher.
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  action:
+    type: enum
+    values:
+      - hash
+      - hmac
+      - uuid
+    default: hash
+    description: Cryptographic operation.
+  algorithm:
+    type: enum
+    values:
+      - sha256
+      - sha512
+    default: sha256
+    description: Hash or HMAC digest algorithm.
+  value:
+    type: string
+    required: false
+    description: Input string to hash or sign.
+  secret:
+    type: string
+    required: false
+    description: Shared secret key for hmac action.
+  encoding:
+    type: enum
+    values:
+      - hex
+      - base64
+    default: hex
+    description: Output digest encoding.
+  destinationField:
+    type: string
+    required: false
+    default: hash
+    description: JSON field name to store the result on each item.
+runs:
+  main: code/index.ts

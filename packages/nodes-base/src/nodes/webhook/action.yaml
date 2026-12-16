@@ -32,5 +32,12 @@ params:
     required: false
     default: 200
     description: HTTP status code returned to the webhook caller.
+  responseMode:
+    type: enum
+    values:
+      - immediate
+      - responseNode
+    default: immediate
+    description: Respond immediately or wait for a respondToWebhook node.
 runs:
   main: code/index.ts

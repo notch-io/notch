@@ -1,0 +1,33 @@
+name: respondToWebhook
+description: Sends a custom HTTP response back to a waiting webhook caller.
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  respondWith:
+    type: enum
+    values:
+      - json
+      - text
+      - firstItem
+      - allItems
+      - noData
+    default: json
+    description: How the response body is constructed.
+  responseBody:
+    type: json
+    required: false
+    description: Custom JSON or text body when respondWith is json or text.
+  responseCode:
+    type: number
+    required: false
+    default: 200
+    description: HTTP status code.
+  responseHeaders:
+    type: record
+    required: false
+    description: Optional HTTP response headers.
+runs:
+  main: code/index.ts

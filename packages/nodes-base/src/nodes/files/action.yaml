@@ -1,0 +1,39 @@
+name: files
+description: Reads or writes local files as JSON, text, or inline IBinaryJson using absolute paths.
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  operation:
+    type: enum
+    values:
+      - read
+      - write
+    default: read
+    description: Read or write operation.
+  filePath:
+    type: path
+    required: true
+    description: Absolute path to the target file.
+  format:
+    type: enum
+    values:
+      - auto
+      - json
+      - text
+      - binary
+    default: auto
+    description: Decode format when reading.
+  data:
+    type: json
+    required: false
+    description: String, JSON value, or IBinaryJson to write when operation is write.
+  append:
+    type: boolean
+    required: false
+    default: false
+    description: Append instead of overwriting when operation is write.
+runs:
+  main: code/index.ts

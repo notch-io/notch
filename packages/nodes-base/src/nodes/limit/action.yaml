@@ -1,0 +1,22 @@
+name: limit
+description: Caps the number of items passed downstream from the start or end of the list.
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  maxItems:
+    type: number
+    required: false
+    default: 1
+    description: Maximum number of items to keep.
+  keep:
+    type: enum
+    values:
+      - firstItems
+      - lastItems
+    default: firstItems
+    description: Keep items from the beginning or end of the input array.
+runs:
+  main: code/index.ts

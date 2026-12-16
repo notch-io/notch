@@ -69,9 +69,8 @@
 ```ts
 // code/index.ts — zero Notch runtime imports required
 export default {
-  async execute() {
-    const items = this.getInputData(0);
-    return [items.map((item, i) => ({ json: { ...item.json, ok: true }, pairedItem: { item: i } }))];
+  async run(ctx) {
+    return ctx.each(async (item) => ({ ...item, ok: true }));
   },
 };
 ```
@@ -122,19 +121,21 @@ Your agent inspects `notch nodes info`, writes the YAML, validates it with `notc
 
 ```mermaid
 flowchart LR
-  yaml["workflow.yaml + action.yaml"] --> wf["@notch/workflow<br/>Compiler · Diagnostics · AST Expr"]
-  wf --> core["@notch/core<br/>Stack Engine · Queue · Logs"]
+  yaml["workflow.yaml + action.yaml"] --> api["@notch/node-api<br/>v1 Node Contract"]
+  api --> wf["@notch/workflow<br/>Compiler · Diagnostics · AST Expr"]
+  wf --> core["@notch/core<br/>WorkflowExecutor · Queue · Logs"]
   nodes["notch-io/nodes + custom-nodes<br/>~/.notch/nodes · ~/.notch/custom-nodes"] --> core
-  core --> cli["@notch/cli<br/>run · workflow · serve · logs · nodes"]
+  core --> cli["@notch/cli<br/>run · validate · workflow · serve · logs · nodes"]
   classDef notch fill:#F67C9D,stroke:#1E1F1E,color:#1E1F1E
   class core notch
 ```
 
 | Package | Responsibility |
 | :--- | :--- |
-| **`@notch/workflow`** | Graph types, `action.yaml` validation, YAML compiler with cycle & collision checks, `hint:` diagnostics, safe AST expressions, `pairedItem` lineage. |
-| **`@notch/core`** | Stack-based `WorkflowExecute`, zero-retention eviction, `ExecuteContext`/`TriggerContext`/`WebhookContext`, `NodeRegistry`, redacted `.log` writer, `ExecutionQueue`. |
-| **`@notch/cli`** | Human-readable CLI (`run`, `workflow`, `serve`, `logs`, `nodes`) and `127.0.0.1` daemon with `~/.notch/secrets.yaml`, `~/.notch/nodes/`, `~/.notch/custom-nodes/`, and hot-reload IPC. |
+| **`@notch/node-api`** | Types-only contract (`NODE_API_VERSION = 1`, `Node`, `RunContext`, `TriggerContext`, `WebhookContext`, `Item`, `BinaryRef`, `NodeError`) for Notch v1 nodes. |
+| **`@notch/workflow`** | Graph types, `action.yaml` validation, YAML compiler (`notch: 1`) with cycle & collision checks, `hint:` diagnostics, safe AST expressions, `pairedItem` lineage. |
+| **`@notch/core`** | Stack-based `WorkflowExecutor`, zero-retention eviction, `RunContext`/`TriggerContext`/`WebhookContext`, `NodeRegistry`, redacted `.jsonl` log writer, `ExecutionQueue`. |
+| **`@notch/cli`** | Human-readable CLI (`run`, `validate`, `schema`, `workflow`, `serve`, `runs`, `logs`, `doctor`, `nodes`) and `127.0.0.1` daemon with `~/.notch/secrets.yaml`, `~/.notch/nodes/`, `~/.notch/custom-nodes/`, and hot-reload IPC. |
 | **[`notch-io/nodes`](https://github.com/notch-io/nodes)** | Official self-contained node registry (`nodes/<name>/`) installed and updated via `notch nodes install` / `notch nodes update`. |
 
 <br />
@@ -149,7 +150,7 @@ flowchart LR
   </picture>
 </p>
 
-See [examples/news.yaml](examples/news.yaml) (5-minute RSS-to-Discord automation), [examples/system-health-audit.yaml](examples/system-health-audit.yaml) (14-node telemetry pipeline), and [examples/invalid-automation.yaml](examples/invalid-automation.yaml) (compile-time typo & hint demo).
+See [examples/news.yaml](examples/news.yaml) (5-minute RSS-to-Discord automation), [examples/system-health-audit.yaml](examples/system-health-audit.yaml) (multi-node telemetry pipeline), and [examples/invalid-automation.yaml](examples/invalid-automation.yaml) (compile-time typo & hint demo).
 
 **Install the CLI:**
 
@@ -161,7 +162,7 @@ curl -fsSL https://raw.githubusercontent.com/notch-io/notch/main/installer/insta
 curl -fsSL https://raw.githubusercontent.com/notch-io/notch/main/installer/install.termux.sh | sh
 
 # Pin a specific release tag with --version
-curl -fsSL https://raw.githubusercontent.com/notch-io/notch/main/installer/install.sh | sh -s -- --version v0.1.0
+curl -fsSL https://raw.githubusercontent.com/notch-io/notch/main/installer/install.sh | sh -s -- --version v1.0.0
 ```
 
 ```powershell

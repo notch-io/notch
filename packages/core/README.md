@@ -1,11 +1,11 @@
 # `@notch/core`
 
-Stack-based `WorkflowExecute` engine, zero-retention memory forwarding, execution/trigger/webhook contexts, `NodeRegistry`, secret-redacted `ExecutionLogWriter`, and bounded `ExecutionQueue`.
+Stack-based `WorkflowExecutor` engine, zero-retention memory forwarding, `RunContext`/`TriggerContext`/`WebhookContext` builders, `NodeRegistry`, secret-redacted `JsonlLogWriter`, and bounded `ExecutionQueue`.
 
 ## Usage
 
 ```ts
-import { NodeRegistry, WorkflowExecute } from "@notch/core";
+import { NodeRegistry, WorkflowExecutor } from "@notch/core";
 import { compileWorkflowFromFile } from "@notch/workflow";
 
 const registry = new NodeRegistry();
@@ -15,8 +15,8 @@ const workflow = await compileWorkflowFromFile("/abs/path/to/flow.yaml", (t) =>
   registry.getSchema(t),
 );
 
-const engine = new WorkflowExecute(registry);
-const result = await engine.run(workflow);
+const executor = new WorkflowExecutor(registry);
+const result = await executor.run(workflow);
 ```
 
 ## Key Features

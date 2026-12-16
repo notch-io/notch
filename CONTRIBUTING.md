@@ -28,12 +28,12 @@ bun run build        # Bundle all workspace packages via bun build
    - Document all exported types, interfaces, classes, functions, and methods with JSDoc comments.
 2. **Naming Conventions:**
    - `camelCase` for variables, functions, methods, parameters, and object properties.
-   - `PascalCase` for classes, interfaces, type aliases, enums, and multi-word `.ts` filenames (e.g., `WorkflowExecute.ts`, `ActionValidator.ts`).
+   - `PascalCase` for classes, interfaces, type aliases, enums, and multi-word `.ts` filenames (e.g., `WorkflowExecutor.ts`, `SchemaTable.ts`).
    - Keep barrel files named `index.ts`.
 3. **Barrel-Only Imports & Exports:**
    - Every directory exposes an `index.ts` barrel. Always import from and export through `index.ts` rather than internal file paths, and avoid barrel-to-barrel cycles.
-4. **Universal Absolute Paths:**
-   - Any file, log, or `type: path` parameter must be validated with `path.isAbsolute()`. Never rely on relative working-directory paths at runtime.
+4. **Universal Path Safety:**
+   - Any file, log, or `type: path` parameter must be an absolute path (`path.isAbsolute()`), `@data/...`, or `@workflow/...` (with no `..` traversal). Never rely on relative working-directory paths at runtime.
 5. **Focused Testing:**
    - Place tests inside each package's `src/__tests__/` directory.
    - Write tests where manual checks cannot prove correctness (path containment, symlink traversal, cycle detection, zero-retention eviction, `pairedItem` lineage, retries/error routing, log redaction, concurrency bounds).

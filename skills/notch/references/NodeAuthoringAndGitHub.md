@@ -1,23 +1,25 @@
-# Authoring & Fetching Notch Nodes
+# Authoring & Fetching Notch v1 Nodes
 
 ## 1. Self-Contained Node Package Contract
 
-Every built-in and community node uses this folder layout:
+Every built-in and community v1 node uses this folder layout:
 
 ```text
 my-node/
 ├── README.md        # Usage docs & copy-paste YAML example
 ├── LICENSE          # Apache-2.0 or MIT
-├── action.yaml      # Declarative metadata, kind, ports, params, runs.main
+├── action.yaml      # Declarative metadata (api: 1), kind, ports, params, runs.main
 └── code/
-    └── index.ts     # Default-exported INodeType (zero Notch runtime imports required)
+    └── index.ts     # Default-exported v1 Node (zero Notch runtime imports required)
 ```
 
-### Minimal `action.yaml`
+### Minimal `action.yaml` (`api: 1`)
 ```yaml
+api: 1
 name: myNode
+version: 1.0.0
 description: Short summary of what the node does.
-kind: action # action | router | webhook | trigger
+kind: action # action | trigger | webhook
 inputs:
   - main
 outputs:
@@ -26,26 +28,30 @@ params:
   greeting:
     type: string
     required: true
+    description: Greeting prefix to attach to each item.
 runs:
   main: code/index.ts
 ```
 
 ### Minimal `code/index.ts`
+Generate standalone TypeScript types for your node directory with:
+```bash
+notch nodes types /abs/path/to/my-node
+```
+Then implement `run(ctx)` (for `kind: action`), `start(ctx)` (for `kind: trigger`), or `handle(ctx)` (for `kind: webhook`):
+
 ```ts
+import type { Node } from "../notch-node";
+
 export default {
-  async execute() {
-    const items = this.getInputData(0);
-    return [
-      items.map((item, idx) => ({
-        json: {
-          ...item.json,
-          greeting: this.getNodeParameter("greeting", idx),
-        },
-        pairedItem: { item: idx },
-      })),
-    ];
+  async run(ctx) {
+    return ctx.each(async (item, index) => ({
+      ...item,
+      greeting: ctx.param<string>("greeting", index),
+      idempotencyKey: ctx.idempotencyKey(index),
+    }));
   },
-};
+} satisfies Node;
 ```
 
 Install a local custom node with an absolute path (it is validated and copied into `~/.notch/custom-nodes/<name>/`):
@@ -77,13 +83,14 @@ curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/action.yaml
 
 ### Option B: Download a standalone node repo and install locally
 ```bash
-mkdir -p /tmp/my-node/code
-curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/action.yaml -o /tmp/my-node/action.yaml
-curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/code/index.ts -o /tmp/my-node/code/index.ts
-curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/LICENSE -o /tmp/my-node/LICENSE
+NODE_DIR="$HOME/.cache/my-node"
+mkdir -p "$NODE_DIR/code"
+curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/action.yaml -o "$NODE_DIR/action.yaml"
+curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/code/index.ts -o "$NODE_DIR/code/index.ts"
+curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/LICENSE -o "$NODE_DIR/LICENSE"
 
 # Validate & install into ~/.notch/custom-nodes/
-notch nodes install /tmp/my-node
+notch nodes install "$NODE_DIR"
 ```
 
 ### Option C: Inspect a single node folder in `notch-io/nodes` via GitHub Trees API

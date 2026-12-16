@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 84" width="560" height="84" fill="none">
   <defs>
-    <pattern id="dots-arch-light" x="0" y="0" width="16" height="16" patternUnits="userSpaceOnUse">
-      <circle cx="8" cy="8" r="1.2" fill="#DEDEDE" />
+    <pattern id="dots-arch-light" x="0" y="0" width="12" height="12" patternUnits="userSpaceOnUse">
+      <circle cx="6" cy="6" r="1.2" fill="#D4D4D4" />
     </pattern>
   </defs>
   <rect width="560" height="84" fill="url(#dots-arch-light)" />

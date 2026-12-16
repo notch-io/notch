@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 84" width="640" height="84" fill="none">
   <defs>
-    <pattern id="dots-why-dark" x="0" y="0" width="16" height="16" patternUnits="userSpaceOnUse">
-      <circle cx="8" cy="8" r="1.2" fill="#2E2F2E" />
+    <pattern id="dots-why-dark" x="0" y="0" width="12" height="12" patternUnits="userSpaceOnUse">
+      <circle cx="6" cy="6" r="1.2" fill="#323332" />
     </pattern>
   </defs>
   <rect width="640" height="84" fill="url(#dots-why-dark)" />

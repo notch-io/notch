@@ -1,6 +1,7 @@
 # Planning & local specs
 idea.md
 plan.md
+.ref/
 
 # Dependencies & build artifacts
 node_modules/

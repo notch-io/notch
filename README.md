@@ -94,14 +94,14 @@ export default {
   No drag-and-drop canvas for an LLM to fight. Flat YAML, declarative <code>action.yaml</code> schemas, and plain-text <code>.log</code> traces give coding agents a closed-loop workflow engine they can author, run, and self-heal.
 </p>
 
-**1. Install the Notch skill** into your project or global agent skills directory:
+**1. Install the Notch skill** using `npx skills`:
 
 ```bash
-# Project-local (.agents/skills)
-mkdir -p .agents/skills && cp -r /abs/path/to/notch/skills/notch .agents/skills/notch
+# Project-local
+npx skills add sapirrior/notch --skill notch
 
-# Or global (~/.gemini/config/skills)
-mkdir -p ~/.gemini/config/skills && cp -r /abs/path/to/notch/skills/notch ~/.gemini/config/skills/notch
+# Or global across all projects
+npx skills add sapirrior/notch --skill notch --global
 ```
 
 **2. Tell your AI what you need:**

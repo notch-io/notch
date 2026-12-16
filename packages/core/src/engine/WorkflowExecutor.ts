@@ -13,7 +13,11 @@ import {
   type ICompiledWorkflow,
 } from "@notch/workflow";
 import { RunContext, TriggerContext } from "../context/index.ts";
-import { ExecutionLogWriter } from "../logging/index.ts";
+import {
+  buildSecretList,
+  ExecutionLogWriter,
+  redactText,
+} from "../logging/index.ts";
 import type { NodeRegistry } from "../registry/index.ts";
 import {
   BinaryStore,
@@ -127,15 +131,30 @@ export class WorkflowExecutor {
       }
     }
     const creds = options.creds ?? {};
+    const extraSecrets: string[] = [];
+    for (const compiled of workflow.nodes.values()) {
+      for (const [paramName, paramSchema] of Object.entries(
+        compiled.schema.params,
+      )) {
+        if (paramSchema.secret) {
+          const val = compiled.definition.params?.[paramName];
+          if (typeof val === "string" && !val.trim().startsWith("={{")) {
+            extraSecrets.push(val);
+          }
+        }
+      }
+    }
+    const secretList = buildSecretList(env, creds, extraSecrets);
 
     const logWriter =
       options.logWriter ??
       (workflow.log && !workflow.log.startsWith("@")
-        ? new ExecutionLogWriter(
+        ? ExecutionLogWriter.forPath(
             workflow.log,
             workflow.logMaxMB,
             env,
             creds as Record<string, never>,
+            extraSecrets,
           )
         : undefined);
 
@@ -247,6 +266,7 @@ export class WorkflowExecutor {
           });
           await logWriter?.appendStep({
             runId,
+            workflow: workflow.name,
             nodeName,
             status: "skipped",
             durationMs: Date.now() - startMs,
@@ -358,6 +378,7 @@ export class WorkflowExecutor {
           });
           await logWriter?.appendStep({
             runId,
+            workflow: workflow.name,
             nodeName,
             status: "success",
             durationMs: Date.now() - startMs,
@@ -447,6 +468,7 @@ export class WorkflowExecutor {
               onLog: (level, message) => {
                 void logWriter?.appendStep({
                   runId,
+                  workflow: workflow.name,
                   nodeName,
                   status: level === "error" ? "error" : "success",
                   durationMs: 0,
@@ -502,6 +524,7 @@ export class WorkflowExecutor {
           invRes.itemsOut === 0 &&
           invRes.error
         ) {
+          const redactedErrMsg = redactText(invRes.error.message, secretList);
           nodesSummary.push({
             name: nodeName,
             status: "failed",
@@ -511,17 +534,18 @@ export class WorkflowExecutor {
           });
           await logWriter?.appendStep({
             runId,
+            workflow: workflow.name,
             nodeName,
             status: "error",
             durationMs: elapsedMs,
             itemCount: 0,
-            detail: invRes.error.message,
+            detail: redactedErrMsg,
           });
           await this.invokeErrorWorkflowIfConfigured(
             workflow,
             runId,
             nodeName,
-            invRes.error.message,
+            redactedErrMsg,
             options,
           );
           return {
@@ -529,7 +553,7 @@ export class WorkflowExecutor {
             ok: false,
             status: "error",
             handledErrors,
-            error: invRes.error,
+            error: { ...invRes.error, message: redactedErrMsg },
             outputs: lastNonEmptyOutput,
             nodes: nodesSummary,
             executedNodes,
@@ -558,11 +582,14 @@ export class WorkflowExecutor {
         });
         await logWriter?.appendStep({
           runId,
+          workflow: workflow.name,
           nodeName,
           status: invRes.status === "failed" ? "error" : "success",
           durationMs: elapsedMs,
           itemCount: invRes.itemsOut,
-          ...(invRes.error ? { detail: invRes.error.message } : {}),
+          ...(invRes.error
+            ? { detail: redactText(invRes.error.message, secretList) }
+            : {}),
         });
 
         this.releaseAtStep(
@@ -605,7 +632,10 @@ export class WorkflowExecutor {
         evictedNodes,
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = redactText(
+        err instanceof Error ? err.message : String(err),
+        secretList,
+      );
       await this.invokeErrorWorkflowIfConfigured(
         workflow,
         runId,

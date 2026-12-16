@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ExecutionLogWriter, redactLogValue } from "../logging/index.ts";
+import {
+  buildSecretList,
+  ExecutionLogWriter,
+  redactLogValue,
+} from "../logging/index.ts";
 
 describe("ExecutionLogWriter", () => {
   const logDir = join(tmpdir(), `notch-log-test-${Date.now()}`);
@@ -12,42 +16,51 @@ describe("ExecutionLogWriter", () => {
     await rm(logDir, { recursive: true, force: true });
   });
 
-  it("redacts sensitive keys, $env secrets, and inline base64 payloads", () => {
+  it("redacts sensitive keys, raw/URL/base64 secrets, and avoids false positives on 'true'", () => {
+    const secrets = buildSecretList({
+      FLAG: "true",
+      API_KEY: "secret/value+1",
+    });
     const sanitized = redactLogValue(
       {
         headers: {
           authorization: "Bearer secret-abc",
-          "x-api-key": "key-123",
-          accept: "application/json",
+          client_secret: "cs-123",
         },
-        tokenLeak: "prefix-my-secret-env-val-suffix",
-        attachment: {
+        note: "this is true",
+        encodedUrl: `https://example.com/?k=${encodeURIComponent("secret/value+1")}`,
+        encodedB64: Buffer.from("secret/value+1").toString("base64"),
+        binary: {
           data: "binary",
-          base64: "JVBERi0xLjQK...",
+          base64: "AAAA",
           size: 248910,
           mimeType: "application/pdf",
         },
       },
-      ["my-secret-env-val"],
+      secrets,
     ) as Record<string, unknown>;
 
     const headers = sanitized.headers as Record<string, unknown>;
     expect(headers.authorization).toBe("***REDACTED***");
-    expect(headers["x-api-key"]).toBe("***REDACTED***");
-    expect(headers.accept).toBe("application/json");
-    expect(sanitized.tokenLeak).toBe("***REDACTED***");
-    expect((sanitized.attachment as Record<string, unknown>).base64).toBe(
+    expect(headers.client_secret).toBe("***REDACTED***");
+    expect(sanitized.note).toBe("this is true");
+    expect(sanitized.encodedUrl).not.toContain(
+      encodeURIComponent("secret/value+1"),
+    );
+    expect(sanitized.encodedB64).toBe("***REDACTED***");
+    expect((sanitized.binary as Record<string, unknown>).base64).toBe(
       "<base64: 248910 bytes>",
     );
   });
 
-  it("appends [runId]-prefixed lines atomically and rotates on size limit", async () => {
+  it("appends JSONL events atomically and rotates on size limit", async () => {
     const writer = new ExecutionLogWriter(logFile, 0.0001, {
       API_KEY: "super-secret-value",
     });
 
     await writer.appendStep({
       runId: "run-1",
+      workflow: "demo",
       nodeName: "Http",
       status: "success",
       durationMs: 12,
@@ -57,6 +70,7 @@ describe("ExecutionLogWriter", () => {
 
     await writer.appendStep({
       runId: "run-2",
+      workflow: "demo",
       nodeName: "Http",
       status: "success",
       durationMs: 8,
@@ -67,7 +81,12 @@ describe("ExecutionLogWriter", () => {
     const content = await Bun.file(logFile).text();
     const rotatedExists = await Bun.file(`${logFile}.1`).exists();
     expect(rotatedExists).toBe(true);
-    expect(content).toContain("[run-2]");
+    const parsed = JSON.parse(content.trim().split("\n")[0]!) as {
+      runId: string;
+      node: string;
+    };
+    expect(parsed.runId).toBe("run-2");
+    expect(parsed.node).toBe("Http");
     expect(content).not.toContain("super-secret-value");
   });
 });

@@ -12,8 +12,9 @@
 #   bun run packages/cli/src/index.ts run /home/nolan/works/notch/examples/system-health-audit.yaml
 #   bun run packages/cli/src/index.ts logs system-health-audit
 
+notch: 1
 name: system-health-audit
-log: /tmp/notch-health-audit.log
+log: "@data/logs/health-audit.jsonl"
 logMaxMB: 10
 
 nodes:
@@ -26,18 +27,18 @@ nodes:
   # Parallel probe 1: Root disk usage
   - name: CheckDisk
     type: exec
+    timeoutMs: 5000
     params:
       command: df
       args: ["-P", "/"]
-      timeoutMs: 5000
 
   # Parallel probe 2: Memory usage in MB
   - name: CheckMemory
     type: exec
+    timeoutMs: 5000
     params:
       command: free
       args: ["-m"]
-      timeoutMs: 5000
 
   # Merge both command outputs
   - name: CombineProbes
@@ -54,8 +55,8 @@ nodes:
   # Parse disk & memory metrics inside an isolated Bun subprocess
   - name: EvaluateHealth
     type: code
+    timeoutMs: 3000
     params:
-      timeoutMs: 3000
       jsCode: |
         const probes = items[0]?.json?.probes ?? [];
         const diskOut = probes[0]?.stdout ?? "";
@@ -120,17 +121,16 @@ nodes:
       method: POST
       body: "={{ { content: $json.content } }}"
     retry:
-      retryOnFail: true
       maxTries: 3
-      waitBetweenTries: 1000
-    onError: continueErrorOutput
+      delayMs: 1000
+    onError: error
 
   # Archive successful snapshot locally
   - name: SaveSnapshot
     type: files
     params:
       operation: write
-      filePath: /tmp/notch-health-snapshot.json
+      filePath: "@data/snapshots/health.json"
       data: "={{ $json }}"
 
   # Dead-letter file if Discord delivery fails
@@ -138,7 +138,7 @@ nodes:
     type: files
     params:
       operation: write
-      filePath: /tmp/notch-health-error.json
+      filePath: "@data/snapshots/health-error.json"
       data: "={{ $json }}"
 
 connections:
@@ -161,10 +161,10 @@ connections:
   - from: FingerprintReport
     to: RouteByStatus
   - from: RouteByStatus
-    fromOutput: case0
+    fromOutput: warning
     to: FormatWarning
   - from: RouteByStatus
-    fromOutput: case1
+    fromOutput: healthy
     to: FormatHealthy
   - from: FormatWarning
     to: JoinFormatted
@@ -175,8 +175,8 @@ connections:
   - from: JoinFormatted
     to: PostToDiscord
   - from: PostToDiscord
-    fromOutput: 0
+    fromOutput: main
     to: SaveSnapshot
   - from: PostToDiscord
-    fromOutput: 1
+    fromOutput: error
     to: SaveError

@@ -12,8 +12,9 @@
 #   - Unknown `$('NodeName')` back-references or invalid output ports
 #   - Duplicate `webhook` routes or concurrent `files` write / `stateFile` collisions
 
+notch: 1
 name: invalid-automation
-log: /tmp/notch-invalid-demo.log
+log: "@data/logs/invalid-demo.jsonl"
 
 nodes:
   - name: Start

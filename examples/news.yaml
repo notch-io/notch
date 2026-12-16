@@ -5,15 +5,16 @@
 #
 # Usage:
 #   Run once:    bun run packages/cli/src/index.ts run /abs/path/to/examples/news.yaml
-#   Add daemon:  bun run packages/cli/src/index.ts add /abs/path/to/examples/news.yaml
+#   Add daemon:  bun run packages/cli/src/index.ts workflow add /abs/path/to/examples/news.yaml
 #   Start serve: bun run packages/cli/src/index.ts serve
 #   View logs:   bun run packages/cli/src/index.ts logs news-to-discord
 
+notch: 1
 name: news-to-discord
 
-# All file paths in Notch must be absolute (so background daemons never depend on cwd).
+# All file paths in Notch must be absolute or @data/@workflow-prefixed (so background daemons never depend on cwd).
 # Logs are automatically secret-redacted and rotated at 25 MB by default.
-log: /tmp/notch-news.log
+log: "@data/logs/news.jsonl"
 logMaxMB: 10
 
 nodes:
@@ -32,13 +33,12 @@ nodes:
       url: https://hnrss.org/frontpage
       limit: 3
     retry:
-      retryOnFail: true
       maxTries: 3
-      waitBetweenTries: 1000
+      delayMs: 1000
 
   # 3. Post each story to Discord using $secrets.discord.test from ~/.notch/secrets.yaml.
   #    429 / 5xx responses are retried with exponential backoff; the webhook URL is
-  #    automatically masked as ***REDACTED*** in /tmp/notch-news.log.
+  #    automatically masked as ***REDACTED*** in @data/logs/news.jsonl.
   - name: PostToDiscord
     type: httpRequest
     params:
@@ -46,9 +46,8 @@ nodes:
       method: POST
       body: "={{ { content: '**' + $json.title + '**\\n' + $json.link } }}"
     retry:
-      retryOnFail: true
       maxTries: 3
-      waitBetweenTries: 1000
+      delayMs: 1000
 
 connections:
   - from: Every5Minutes

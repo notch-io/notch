@@ -4,10 +4,10 @@ import { compileWorkflowDefinition } from "@notch/workflow";
 import { loadBaseNodes } from "../index.ts";
 
 describe("@notch/nodes-base extended 9", () => {
-  it("loads all 24 base nodes and runs switch, splitOut, aggregate, merge, and wait", async () => {
+  it("loads all 25 base nodes and runs switch, splitOut, aggregate, merge, and wait", async () => {
     const registry = new NodeRegistry();
     const count = await loadBaseNodes(registry);
-    expect(count).toBe(24);
+    expect(count).toBe(25);
 
     const compiled = compileWorkflowDefinition(
       {

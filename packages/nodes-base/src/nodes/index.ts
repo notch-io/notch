@@ -3,6 +3,7 @@ export { default as codeNode } from "./code/code/index.ts";
 export { default as compareDatasetsNode } from "./compareDatasets/code/index.ts";
 export { default as cryptoNode } from "./crypto/code/index.ts";
 export { default as execNode } from "./exec/code/index.ts";
+export { default as executeWorkflowNode } from "./executeWorkflow/code/index.ts";
 export { default as filesNode } from "./files/code/index.ts";
 export { default as filterNode } from "./filter/code/index.ts";
 export { default as htmlExtractNode } from "./htmlExtract/code/index.ts";

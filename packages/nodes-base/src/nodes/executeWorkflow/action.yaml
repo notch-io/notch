@@ -1,0 +1,21 @@
+name: executeWorkflow
+description: Compiles and runs another local workflow YAML file with recursion protection.
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  workflowPath:
+    type: path
+    required: true
+    description: Absolute path to the sub-workflow YAML file.
+  mode:
+    type: enum
+    values:
+      - once
+      - eachItem
+    default: once
+    description: Run once with all items or once per incoming item.
+runs:
+  main: code/index.ts

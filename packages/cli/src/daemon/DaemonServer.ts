@@ -6,7 +6,7 @@
  * @module @notch/cli/daemon
  */
 
-import { mkdir } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import {
   ExecutionQueue,
   NodeRegistry,
@@ -14,7 +14,6 @@ import {
   WebhookContext,
   WorkflowExecute,
 } from "@notch/core";
-import { loadBaseNodes } from "@notch/nodes-base";
 import {
   compileWorkflowFromFile,
   type ICompiledNode,
@@ -110,14 +109,21 @@ export class DaemonServer {
     await this.stopTriggers();
     this.workflows.clear();
     this.webhookRoutes.clear();
+    this.registry.clear();
 
-    await loadBaseNodes(this.registry);
+    for (const dir of [this.store.nodesDir, this.store.customNodesDir]) {
+      try {
+        const info = await stat(dir);
+        if (info.isDirectory()) {
+          await this.registry.loadNodesDirectory(dir);
+        }
+      } catch {
+        // Directory does not exist yet
+      }
+    }
+
     this.creds = await this.store.loadSecrets();
     const data = await this.store.load();
-
-    for (const nodePath of data.nodePaths) {
-      await this.registry.loadNodeDirectory(nodePath);
-    }
 
     for (const entry of Object.values(data.workflows)) {
       const compiled = await compileWorkflowFromFile(entry.path, (type) =>

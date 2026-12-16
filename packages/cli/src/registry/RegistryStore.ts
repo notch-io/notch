@@ -23,8 +23,6 @@ export interface IRegisteredWorkflowEntry {
 export interface INotchRegistryData {
   /** Registered workflows keyed by workflow name. */
   workflows: Record<string, IRegisteredWorkflowEntry>;
-  /** Absolute paths to custom node directories added via `notch nodes add`. */
-  nodePaths: string[];
 }
 
 /**
@@ -45,12 +43,16 @@ export function getNotchHome(): string {
  */
 export class RegistryStore {
   readonly homeDir: string;
+  readonly nodesDir: string;
+  readonly customNodesDir: string;
   readonly registryPath: string;
   readonly secretsPath: string;
   readonly tokenPath: string;
 
   constructor(homeDir: string = getNotchHome()) {
     this.homeDir = homeDir;
+    this.nodesDir = join(homeDir, "nodes");
+    this.customNodesDir = join(homeDir, "custom-nodes");
     this.registryPath = join(homeDir, "registry.json");
     this.secretsPath = join(homeDir, "secrets.yaml");
     this.tokenPath = join(homeDir, "daemon.token");
@@ -77,12 +79,11 @@ export class RegistryStore {
   async load(): Promise<INotchRegistryData> {
     const file = Bun.file(this.registryPath);
     if (!(await file.exists())) {
-      return { workflows: {}, nodePaths: [] };
+      return { workflows: {} };
     }
     const parsed = (await file.json()) as Partial<INotchRegistryData>;
     return {
       workflows: parsed.workflows ?? {},
-      nodePaths: Array.isArray(parsed.nodePaths) ? parsed.nodePaths : [],
     };
   }
 
@@ -146,21 +147,5 @@ export class RegistryStore {
     }
 
     return undefined;
-  }
-
-  /**
-   * Adds a custom node directory path to `registry.json`.
-   *
-   * @param absNodeDir - Absolute path to the node directory.
-   */
-  async addNodePath(absNodeDir: string): Promise<void> {
-    if (!isAbsolute(absNodeDir)) {
-      throw new Error(`Node directory path must be absolute: "${absNodeDir}"`);
-    }
-    const data = await this.load();
-    if (!data.nodePaths.includes(absNodeDir)) {
-      data.nodePaths.push(absNodeDir);
-      await this.save(data);
-    }
   }
 }

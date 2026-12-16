@@ -1,17 +1,22 @@
 /**
- * Human-readable CLI command dispatcher for `notch` (`run`, `add`, `remove`,
- * `serve`, `logs`, `nodes`).
+ * Human-readable CLI command dispatcher for `notch` (`run`, `serve`,
+ * `workflow`, `logs`, `nodes`).
  *
  * @module @notch/cli/commands
  */
 
-import { isAbsolute } from "node:path";
+import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { NodeRegistry, WorkflowExecute } from "@notch/core";
-import { loadBaseNodes } from "@notch/nodes-base";
 import { compileWorkflowFromFile } from "@notch/workflow";
 import cliPkg from "../../package.json";
 import { DaemonServer } from "../daemon/index.ts";
 import { RegistryStore } from "../registry/index.ts";
+
+const nodesRepo = "notch-io/nodes";
+const nodeNamePattern = /^[a-zA-Z0-9_-]+$/;
+const gitRefPattern = /^[a-zA-Z0-9._/-]+$/;
 
 /** Writer interface injected for testable CLI output. */
 export interface ICliIo {
@@ -58,10 +63,6 @@ export async function runCli(
     switch (command) {
       case "run":
         return await handleRun(args.slice(1), io, store);
-      case "add":
-        return await handleAdd(args.slice(1), io, store);
-      case "remove":
-        return await handleRemove(args.slice(1), io, store);
       case "serve":
         return await handleServe(args.slice(1), io, store);
       case "workflow":
@@ -81,16 +82,39 @@ export async function runCli(
   }
 }
 
+async function isDirectory(dirPath: string): Promise<boolean> {
+  try {
+    const info = await stat(dirPath);
+    return info.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 async function createLoadedRegistry(
   store: RegistryStore,
 ): Promise<NodeRegistry> {
   const registry = new NodeRegistry();
-  await loadBaseNodes(registry);
-  const data = await store.load();
-  for (const nodePath of data.nodePaths) {
-    await registry.loadNodeDirectory(nodePath);
+  for (const dir of [store.nodesDir, store.customNodesDir]) {
+    if (await isDirectory(dir)) {
+      await registry.loadNodesDirectory(dir);
+    }
   }
   return registry;
+}
+
+async function listNodeDirNames(dirPath: string): Promise<Set<string>> {
+  const names = new Set<string>();
+  if (!(await isDirectory(dirPath))) {
+    return names;
+  }
+  const entries = await readdir(dirPath, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      names.add(entry.name);
+    }
+  }
+  return names;
 }
 
 async function handleRun(
@@ -142,14 +166,14 @@ async function handleRun(
   return 0;
 }
 
-async function handleAdd(
+async function handleWorkflowAdd(
   args: readonly string[],
   io: ICliIo,
   store: RegistryStore,
 ): Promise<number> {
   const workflowPath = args[0];
   if (!workflowPath) {
-    io.stderr("Usage: notch add <abs-workflow.yaml>");
+    io.stderr("Usage: notch workflow add <abs-workflow.yaml>");
     return 1;
   }
   if (!isAbsolute(workflowPath)) {
@@ -171,14 +195,14 @@ async function handleAdd(
   return 0;
 }
 
-async function handleRemove(
+async function handleWorkflowRemove(
   args: readonly string[],
   io: ICliIo,
   store: RegistryStore,
 ): Promise<number> {
   const target = args[0];
   if (!target) {
-    io.stderr("Usage: notch remove <workflow-name-or-abs-path>");
+    io.stderr("Usage: notch workflow remove <workflow-name-or-abs-path>");
     return 1;
   }
 
@@ -282,6 +306,209 @@ async function handleLogs(
   return 0;
 }
 
+async function installLocalNode(
+  sourceDir: string,
+  io: ICliIo,
+  store: RegistryStore,
+): Promise<number> {
+  if (!isAbsolute(sourceDir)) {
+    io.stderr(`Node directory path must be absolute: "${sourceDir}"`);
+    return 1;
+  }
+
+  const validator = new NodeRegistry();
+  const loaded = await validator.loadNodeDirectory(sourceDir);
+  const nodeName = loaded.schema.name;
+  if (!nodeNamePattern.test(nodeName)) {
+    io.stderr(`Invalid node name "${nodeName}" in action.yaml`);
+    return 1;
+  }
+
+  const targetDir = join(store.customNodesDir, nodeName);
+  await mkdir(store.customNodesDir, { recursive: true });
+  await rm(targetDir, { recursive: true, force: true });
+  await cp(sourceDir, targetDir, { recursive: true, dereference: true });
+
+  const postCheck = new NodeRegistry();
+  await postCheck.loadNodeDirectory(targetDir);
+
+  const reloaded = await notifyDaemonReload(store);
+  io.stdout(
+    `Installed custom node "${nodeName}" into ${targetDir}${reloaded ? " and reloaded daemon" : ""}.`,
+  );
+  return 0;
+}
+
+async function resolveExtractedNodesDir(
+  extractDir: string,
+): Promise<string | undefined> {
+  const directNodes = join(extractDir, "nodes");
+  if (await isDirectory(directNodes)) {
+    return directNodes;
+  }
+  const entries = await readdir(extractDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const nested = join(extractDir, entry.name, "nodes");
+    if (await isDirectory(nested)) {
+      return nested;
+    }
+  }
+  return undefined;
+}
+
+async function installOfficialNodes(
+  args: readonly string[],
+  io: ICliIo,
+  store: RegistryStore,
+  verb: "Installed" | "Updated",
+): Promise<number> {
+  const refIdx = args.indexOf("--ref");
+  const ref = refIdx !== -1 ? args[refIdx + 1] : "main";
+  if (!ref || !gitRefPattern.test(ref)) {
+    io.stderr(`Invalid git ref: "${ref ?? ""}"`);
+    return 1;
+  }
+
+  const archiveUrl =
+    process.env.NOTCH_NODES_ARCHIVE_URL ??
+    `https://github.com/${nodesRepo}/archive/refs/heads/${encodeURIComponent(ref)}.tar.gz`;
+
+  const stagingRoot = join(
+    tmpdir(),
+    `notch-nodes-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  );
+  const archivePath = join(stagingRoot, "nodes.tar.gz");
+  const extractDir = join(stagingRoot, "extracted");
+  await mkdir(extractDir, { recursive: true });
+
+  try {
+    let archiveBytes: ArrayBuffer;
+    if (archiveUrl.startsWith("file://")) {
+      archiveBytes = await Bun.file(new URL(archiveUrl)).arrayBuffer();
+    } else {
+      const res = await fetch(archiveUrl, {
+        headers: { "user-agent": `notch-cli/${cliPkg.version}` },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok) {
+        io.stderr(
+          `Failed to download ${nodesRepo} archive at ref "${ref}" (HTTP ${res.status})`,
+        );
+        return 1;
+      }
+      archiveBytes = await res.arrayBuffer();
+    }
+
+    await Bun.write(archivePath, archiveBytes);
+
+    const proc = Bun.spawn(["tar", "-xzf", archivePath, "-C", extractDir], {
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    const exitCode = await proc.exited;
+    if (exitCode !== 0) {
+      const errText = await new Response(proc.stderr).text();
+      throw new Error(`Failed to extract node archive: ${errText.trim()}`);
+    }
+
+    const sourceNodesDir = await resolveExtractedNodesDir(extractDir);
+    if (!sourceNodesDir) {
+      throw new Error(
+        `Archive from ${nodesRepo} does not contain a nodes/ folder`,
+      );
+    }
+
+    const entries = await readdir(sourceNodesDir, { withFileTypes: true });
+    const validator = new NodeRegistry();
+    let count = 0;
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      const loaded = await validator.loadNodeDirectory(
+        join(sourceNodesDir, entry.name),
+      );
+      if (loaded.schema.name !== entry.name) {
+        throw new Error(
+          `Node folder "${entry.name}" does not match action.yaml name "${loaded.schema.name}"`,
+        );
+      }
+      count++;
+    }
+
+    await mkdir(store.homeDir, { recursive: true });
+    await rm(store.nodesDir, { recursive: true, force: true });
+    await cp(sourceNodesDir, store.nodesDir, {
+      recursive: true,
+      dereference: true,
+    });
+
+    const reloaded = await notifyDaemonReload(store);
+    io.stdout(
+      `${verb} ${count} official node(s) into ${store.nodesDir}${reloaded ? " and reloaded daemon" : ""}.`,
+    );
+    return 0;
+  } finally {
+    await rm(stagingRoot, { recursive: true, force: true });
+  }
+}
+
+async function handleNodesInstall(
+  args: readonly string[],
+  io: ICliIo,
+  store: RegistryStore,
+): Promise<number> {
+  const first = args[0];
+  if (first && !first.startsWith("--")) {
+    return await installLocalNode(first, io, store);
+  }
+  return await installOfficialNodes(args, io, store, "Installed");
+}
+
+async function handleNodesUninstall(
+  args: readonly string[],
+  io: ICliIo,
+  store: RegistryStore,
+): Promise<number> {
+  const nodeName = args[0];
+  if (!nodeName) {
+    if (!(await isDirectory(store.nodesDir))) {
+      io.stdout(`No official nodes installed in ${store.nodesDir}.`);
+      return 0;
+    }
+    await rm(store.nodesDir, { recursive: true, force: true });
+    const reloaded = await notifyDaemonReload(store);
+    io.stdout(
+      `Uninstalled official nodes from ${store.nodesDir}${reloaded ? " and reloaded daemon" : ""}.`,
+    );
+    return 0;
+  }
+
+  if (!nodeNamePattern.test(nodeName)) {
+    io.stderr("Usage: notch nodes uninstall [<custom-node-name>]");
+    return 1;
+  }
+
+  const targetDir = join(store.customNodesDir, nodeName);
+  if (!(await isDirectory(targetDir))) {
+    io.stderr(
+      `Custom node "${nodeName}" is not installed in ${store.customNodesDir}`,
+    );
+    return 1;
+  }
+
+  await rm(targetDir, { recursive: true, force: true });
+  const reloaded = await notifyDaemonReload(store);
+  io.stdout(
+    `Uninstalled custom node "${nodeName}" from ${store.customNodesDir}${reloaded ? " and reloaded daemon" : ""}.`,
+  );
+  return 0;
+}
+
 async function handleNodes(
   args: readonly string[],
   io: ICliIo,
@@ -289,17 +516,16 @@ async function handleNodes(
 ): Promise<number> {
   const sub = args[0] ?? "list";
 
-  if (sub === "add") {
-    const dirPath = args[1];
-    if (!dirPath || !isAbsolute(dirPath)) {
-      io.stderr("Usage: notch nodes add <abs-node-dir>");
-      return 1;
-    }
-    const registry = await createLoadedRegistry(store);
-    const loaded = await registry.loadNodeDirectory(dirPath);
-    await store.addNodePath(dirPath);
-    io.stdout(`Added node "${loaded.schema.name}" from ${dirPath}.`);
-    return 0;
+  if (sub === "install") {
+    return await handleNodesInstall(args.slice(1), io, store);
+  }
+
+  if (sub === "update") {
+    return await installOfficialNodes(args.slice(1), io, store, "Updated");
+  }
+
+  if (sub === "uninstall" || sub === "remove") {
+    return await handleNodesUninstall(args.slice(1), io, store);
   }
 
   const registry = await createLoadedRegistry(store);
@@ -307,12 +533,12 @@ async function handleNodes(
   if (sub === "info") {
     const nodeType = args[1];
     if (!nodeType) {
-      io.stderr("Usage: notch nodes info <node-type>");
+      io.stderr("Usage: notch nodes info <node-name>");
       return 1;
     }
     const schema = registry.getSchema(nodeType);
     if (!schema) {
-      io.stderr(`Unknown node type: "${nodeType}"`);
+      io.stderr(`Unknown node: "${nodeType}"`);
       return 1;
     }
     io.stdout(`${schema.name} (${schema.kind})`);
@@ -329,9 +555,19 @@ async function handleNodes(
     return 0;
   }
 
-  for (const schema of registry.listSchemas()) {
+  const schemas = registry.listSchemas();
+  if (schemas.length === 0) {
     io.stdout(
-      `${schema.name.padEnd(16)} ${schema.kind.padEnd(10)} ${schema.description ?? ""}`,
+      `No nodes installed. Run "notch nodes install" to install from ${nodesRepo}.`,
+    );
+    return 0;
+  }
+
+  const customNames = await listNodeDirNames(store.customNodesDir);
+  for (const schema of schemas) {
+    const sourceTag = customNames.has(schema.name) ? "[custom]" : "[official]";
+    io.stdout(
+      `${schema.name.padEnd(18)} ${schema.kind.padEnd(9)} ${sourceTag.padEnd(11)} ${schema.description ?? ""}`,
     );
   }
   return 0;
@@ -358,6 +594,15 @@ async function handleWorkflow(
   store: RegistryStore,
 ): Promise<number> {
   const sub = args[0] ?? "status";
+
+  if (sub === "add") {
+    return await handleWorkflowAdd(args.slice(1), io, store);
+  }
+
+  if (sub === "remove") {
+    return await handleWorkflowRemove(args.slice(1), io, store);
+  }
+
   const tokenFile = Bun.file(store.tokenPath);
   if (!(await tokenFile.exists())) {
     io.stderr("Notch daemon is not running. Start it with: notch serve");
@@ -464,14 +709,13 @@ function printHelp(io: ICliIo): void {
       "Notch — Headless Bun Workflow Engine",
       "",
       "Commands:",
-      "  notch run <abs-workflow.yaml> [--node <name>]   Execute a workflow",
-      "  notch add <abs-workflow.yaml>                   Add workflow to registry",
-      "  notch remove <name-or-abs-path>                 Remove workflow from registry",
-      "  notch serve [--port <n>] [--concurrency <n>]    Run background daemon on 127.0.0.1",
-      "  notch workflow [status | info <name>]           Inspect workflows running on daemon",
-      "  notch logs <name-or-abs-log-path> [--lines <n>] View workflow execution logs",
-      "  notch nodes [list | info <type> | add <abs-dir>] Manage nodes",
-      "  notch --version                                 Print CLI version",
+      "  notch run <abs-workflow.yaml> [--node <name>]                      Execute a workflow",
+      "  notch serve [--port <n>] [--concurrency <n>]                       Run background daemon on 127.0.0.1",
+      "  notch workflow [status | info <name> | add <abs> | remove]         Manage & inspect workflows",
+      "  notch logs <name-or-abs-log-path> [--lines <n>]                    View workflow execution logs",
+      "  notch nodes [list | info <name> | install [<dir>] | update | uninstall [<name>]]",
+      "                                                                     Manage official & custom nodes",
+      "  notch --version                                                    Print CLI version",
     ].join("\n"),
   );
 }

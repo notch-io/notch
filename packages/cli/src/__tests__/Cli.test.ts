@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCli, type ICliIo } from "../commands/index.ts";
 import { DaemonServer } from "../daemon/index.ts";
@@ -15,14 +16,156 @@ function createTestIo() {
   return { io, stdoutLines, stderrLines };
 }
 
+async function writeFixtureNode(
+  nodesDir: string,
+  name: string,
+  actionYaml: string,
+  codeTs: string,
+): Promise<void> {
+  const dir = join(nodesDir, name);
+  await mkdir(join(dir, "code"), { recursive: true });
+  await Bun.write(join(dir, "action.yaml"), actionYaml);
+  await Bun.write(join(dir, "code", "index.ts"), codeTs);
+}
+
 describe("@notch/cli", () => {
-  const tempRoot = join("/tmp", `notch-cli-test-${Date.now()}`);
+  const tempRoot = join(tmpdir(), `notch-cli-test-${Date.now()}`);
   const notchHome = join(tempRoot, "home");
+  const nodesDir = join(notchHome, "nodes");
   const workflowPath = join(tempRoot, "flow.yaml");
   const logPath = join(tempRoot, "flow.log");
 
   beforeEach(async () => {
-    await mkdir(notchHome, { recursive: true });
+    await mkdir(nodesDir, { recursive: true });
+
+    await writeFixtureNode(
+      nodesDir,
+      "manual",
+      `name: manual
+description: Manual trigger fixture
+kind: trigger
+inputs: []
+outputs:
+  - main
+params:
+  payload:
+    type: json
+    default: {}
+runs:
+  main: code/index.ts
+`,
+      `export default {
+  async trigger() {
+    const payload = this.getNodeParameter("payload", 0, {});
+    this.emit([[{ json: payload }]]);
+    return { closeFunction: async () => {} };
+  },
+};
+`,
+    );
+
+    await writeFixtureNode(
+      nodesDir,
+      "set",
+      `name: set
+description: Set fields fixture
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  greeting:
+    type: string
+runs:
+  main: code/index.ts
+`,
+      `export default {
+  async execute() {
+    const items = this.getInputData(0);
+    return [
+      items.map((item, idx) => ({
+        json: { ...item.json, greeting: this.getNodeParameter("greeting", idx, "") },
+        pairedItem: { item: idx },
+      })),
+    ];
+  },
+};
+`,
+    );
+
+    await writeFixtureNode(
+      nodesDir,
+      "if",
+      `name: if
+description: Conditional router fixture
+kind: router
+inputs:
+  - main
+outputs:
+  - "true"
+  - "false"
+params:
+  condition:
+    type: boolean
+    required: true
+runs:
+  main: code/index.ts
+`,
+      `export default {
+  async execute() {
+    const items = this.getInputData(0);
+    const t = [];
+    const f = [];
+    for (let idx = 0; idx < items.length; idx++) {
+      if (this.getNodeParameter("condition", idx)) t.push(items[idx]);
+      else f.push(items[idx]);
+    }
+    return [t, f];
+  },
+};
+`,
+    );
+
+    await writeFixtureNode(
+      nodesDir,
+      "webhook",
+      `name: webhook
+description: Webhook fixture
+kind: webhook
+inputs: []
+outputs:
+  - main
+params:
+  path:
+    type: string
+    required: true
+  authType:
+    type: string
+    default: none
+  secret:
+    type: string
+runs:
+  main: code/index.ts
+`,
+      `export default {
+  async webhook() {
+    const headers = this.getHeaderData();
+    const authType = this.getNodeParameter("authType", 0, "none");
+    const secret = this.getNodeParameter("secret", 0, "");
+    if (authType === "bearer" && headers.authorization !== \`Bearer \${secret}\`) {
+      return { webhookResponse: new Response("Unauthorized", { status: 401 }) };
+    }
+    const body = this.getBodyData();
+    return {
+      workflowData: [[{ json: body }]],
+      webhookResponse: new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    };
+  },
+};
+`,
+    );
+
     await Bun.write(
       workflowPath,
       `name: demo-flow
@@ -36,8 +179,7 @@ nodes:
   - name: Shape
     type: set
     params:
-      values:
-        greeting: "={{ 'Hello ' + $json.user }}"
+      greeting: "={{ 'Hello ' + $json.user }}"
 connections:
   - from: Start
     to: Shape
@@ -46,25 +188,70 @@ connections:
   });
 
   afterEach(async () => {
+    delete process.env.NOTCH_NODES_ARCHIVE_URL;
     await rm(tempRoot, { recursive: true, force: true });
   });
 
-  it("enforces absolute paths on run, add, and nodes add", async () => {
+  it("enforces absolute paths on run, workflow add, and local nodes install", async () => {
     const store = new RegistryStore(notchHome);
     const { io, stderrLines } = createTestIo();
 
     expect(await runCli(["run", "relative.yaml"], io, store)).toBe(1);
     expect(stderrLines[0]).toContain("must be absolute");
 
-    expect(await runCli(["add", "relative.yaml"], io, store)).toBe(1);
-    expect(await runCli(["nodes", "add", "relative-dir"], io, store)).toBe(1);
+    expect(await runCli(["workflow", "add", "relative.yaml"], io, store)).toBe(
+      1,
+    );
+    expect(await runCli(["nodes", "install", "relative-dir"], io, store)).toBe(
+      1,
+    );
+    expect(await runCli(["nodes", "uninstall", "../escape"], io, store)).toBe(
+      1,
+    );
   });
 
-  it("supports add, run, logs, nodes, and remove with human-readable output", async () => {
+  it("supports workflow add/remove, run, logs, and custom/official nodes lifecycle", async () => {
     const store = new RegistryStore(notchHome);
 
+    const customSrcDir = join(tempRoot, "custom-src");
+    await writeFixtureNode(
+      customSrcDir,
+      "echoCustom",
+      `name: echoCustom
+description: Custom echo node
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params: {}
+runs:
+  main: code/index.ts
+`,
+      `export default {
+  async execute() {
+    return [this.getInputData(0)];
+  },
+};
+`,
+    );
+
+    const installCustomIo = createTestIo();
+    expect(
+      await runCli(
+        ["nodes", "install", join(customSrcDir, "echoCustom")],
+        installCustomIo.io,
+        store,
+      ),
+    ).toBe(0);
+    expect(installCustomIo.stdoutLines[0]).toContain(
+      'Installed custom node "echoCustom"',
+    );
+
     const addIo = createTestIo();
-    expect(await runCli(["add", workflowPath], addIo.io, store)).toBe(0);
+    expect(
+      await runCli(["workflow", "add", workflowPath], addIo.io, store),
+    ).toBe(0);
     expect(addIo.stdoutLines[0]).toContain('Added workflow "demo-flow"');
 
     const runIo = createTestIo();
@@ -78,11 +265,98 @@ connections:
 
     const nodesIo = createTestIo();
     expect(await runCli(["nodes", "list"], nodesIo.io, store)).toBe(0);
-    expect(nodesIo.stdoutLines.join("\n")).toContain("httpRequest");
+    const listOut = nodesIo.stdoutLines.join("\n");
+    expect(listOut).toContain("manual");
+    expect(listOut).toContain("[official]");
+    expect(listOut).toContain("echoCustom");
+    expect(listOut).toContain("[custom]");
+
+    const nodeInfoIo = createTestIo();
+    expect(await runCli(["nodes", "info", "set"], nodeInfoIo.io, store)).toBe(
+      0,
+    );
+    expect(nodeInfoIo.stdoutLines[0]).toContain("set (action)");
+
+    // Uninstalling official pack preserves custom nodes
+    const uninstallOfficialIo = createTestIo();
+    expect(
+      await runCli(["nodes", "uninstall"], uninstallOfficialIo.io, store),
+    ).toBe(0);
+    expect(uninstallOfficialIo.stdoutLines[0]).toContain(
+      "Uninstalled official nodes",
+    );
+    expect(
+      await stat(join(store.customNodesDir, "echoCustom")).then((s) =>
+        s.isDirectory(),
+      ),
+    ).toBe(true);
+
+    // Uninstalling custom node by name removes only that custom node
+    const uninstallCustomIo = createTestIo();
+    expect(
+      await runCli(
+        ["nodes", "uninstall", "echoCustom"],
+        uninstallCustomIo.io,
+        store,
+      ),
+    ).toBe(0);
+    expect(uninstallCustomIo.stdoutLines[0]).toContain(
+      'Uninstalled custom node "echoCustom"',
+    );
 
     const rmIo = createTestIo();
-    expect(await runCli(["remove", "demo-flow"], rmIo.io, store)).toBe(0);
+    expect(
+      await runCli(["workflow", "remove", "demo-flow"], rmIo.io, store),
+    ).toBe(0);
     expect(rmIo.stdoutLines[0]).toContain('Removed workflow "demo-flow"');
+  });
+
+  it("installs and updates official nodes from a repo archive via tmpdir", async () => {
+    const store = new RegistryStore(notchHome);
+    const repoStage = join(tempRoot, "nodes-repo-stage");
+    const repoNodes = join(repoStage, "nodes-main", "nodes");
+    await writeFixtureNode(
+      repoNodes,
+      "pingNode",
+      `name: pingNode
+description: Ping node from archive
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params: {}
+runs:
+  main: code/index.ts
+`,
+      `export default {
+  async execute() {
+    return [this.getInputData(0)];
+  },
+};
+`,
+    );
+
+    const tarPath = join(tempRoot, "nodes-main.tar.gz");
+    const proc = Bun.spawn(
+      ["tar", "-czf", tarPath, "-C", repoStage, "nodes-main"],
+      { stdout: "ignore", stderr: "pipe" },
+    );
+    expect(await proc.exited).toBe(0);
+
+    process.env.NOTCH_NODES_ARCHIVE_URL = `file://${tarPath}`;
+
+    const installIo = createTestIo();
+    expect(await runCli(["nodes", "install"], installIo.io, store)).toBe(0);
+    expect(installIo.stdoutLines[0]).toContain("Installed 1 official node(s)");
+
+    const updateIo = createTestIo();
+    expect(await runCli(["nodes", "update"], updateIo.io, store)).toBe(0);
+    expect(updateIo.stdoutLines[0]).toContain("Updated 1 official node(s)");
+
+    const listIo = createTestIo();
+    expect(await runCli(["nodes", "list"], listIo.io, store)).toBe(0);
+    expect(listIo.stdoutLines.join("\n")).toContain("pingNode");
   });
 
   it("starts DaemonServer on 127.0.0.1 and serves webhook routes", async () => {

@@ -10,12 +10,19 @@ function makeNode(params: Record<string, unknown>): ICompiledNode {
       params: params as Record<string, never>,
     },
     schema: {
+      apiVersion: 1,
+      version: "1.0.0",
       name: "webhook",
       description: "Webhook",
       kind: "webhook",
       inputs: [],
       outputs: ["main"],
-      params: {},
+      params: {
+        secret: { type: "string" },
+        fallbackParam: { type: "string" },
+        missing: { type: "string", default: "def" },
+        token: { type: "string" },
+      },
       runs: { main: "code/index.ts" },
     },
     consumerCount: 0,
@@ -25,8 +32,8 @@ function makeNode(params: Record<string, unknown>): ICompiledNode {
   };
 }
 
-describe("WebhookContext & TriggerContext (T-003)", () => {
-  it("evaluates static expressions in webhook and trigger parameters", () => {
+describe("WebhookContext & TriggerContext (T-003, T-202)", () => {
+  it("evaluates and validates static expressions in webhook and trigger parameters", async () => {
     const controller = new AbortController();
     const creds = { hook: { key: "real-secret-value" } };
 
@@ -35,32 +42,27 @@ describe("WebhookContext & TriggerContext (T-003)", () => {
         secret: "={{ $secrets.hook.key }}",
         fallbackParam: "literal",
       }),
+      method: "POST",
       body: { ok: true },
       rawBody: new TextEncoder().encode('{"ok":true}'),
       headers: {},
       query: {},
-      abortSignal: controller.signal,
+      signal: controller.signal,
       creds,
     });
 
-    expect(webhookCtx.getNodeParameter<string>("secret", "")).toBe(
-      "real-secret-value",
-    );
-    expect(webhookCtx.getNodeParameter<string>("fallbackParam", "")).toBe(
-      "literal",
-    );
-    expect(webhookCtx.getNodeParameter<string>("missing", "def")).toBe("def");
+    expect(await webhookCtx.param<string>("secret")).toBe("real-secret-value");
+    expect(await webhookCtx.param<string>("fallbackParam")).toBe("literal");
+    expect(await webhookCtx.param<string>("missing")).toBe("def");
 
     const triggerCtx = new TriggerContext({
       node: makeNode({ token: "={{ $secrets.hook.key }}" }),
-      abortSignal: controller.signal,
-      onEmit: () => {},
-      onError: () => {},
+      signal: controller.signal,
+      onEmit: async () => ({ accepted: true }),
+      onFail: () => {},
       creds,
     });
-    expect(triggerCtx.getNodeParameter<string>("token", "")).toBe(
-      "real-secret-value",
-    );
+    expect(await triggerCtx.param<string>("token")).toBe("real-secret-value");
   });
 
   it("verifies GitHub published HMAC-SHA256 vector and whitespace-preserving rawBody", () => {
@@ -72,19 +74,20 @@ describe("WebhookContext & TriggerContext (T-003)", () => {
 
     const ctx = new WebhookContext({
       node: makeNode({}),
+      method: "POST",
       body: githubBody,
       rawBody: new TextEncoder().encode(githubBody),
       headers: {},
       query: {},
-      abortSignal: controller.signal,
+      signal: controller.signal,
     });
 
-    expect(
-      ctx.verifyHmac(ctx.getRawBody(), githubSig, githubSecret, "sha256"),
-    ).toBe(true);
-    expect(ctx.verifyHmac(ctx.getRawBody(), githubSig, "", "sha256")).toBe(
-      false,
-    );
+    const digestHex = Array.from(
+      ctx.hmac("sha256", githubSecret, ctx.request.rawBody),
+      (b) => b.toString(16).padStart(2, "0"),
+    ).join("");
+    expect(ctx.safeEqual(`sha256=${digestHex}`, githubSig)).toBe(true);
+    expect(ctx.hmac("sha256", "", ctx.request.rawBody).byteLength).toBe(0);
 
     const prettyJson = '{ "a": 1 }';
     const rawBytes = new TextEncoder().encode(prettyJson);
@@ -94,15 +97,18 @@ describe("WebhookContext & TriggerContext (T-003)", () => {
 
     const jsonCtx = new WebhookContext({
       node: makeNode({}),
+      method: "POST",
       body: { a: 1 },
       rawBody: rawBytes,
       headers: {},
       query: {},
-      abortSignal: controller.signal,
+      signal: controller.signal,
     });
 
-    expect(
-      jsonCtx.verifyHmac(jsonCtx.getRawBody(), sig, "whsec", "sha256"),
-    ).toBe(true);
+    const jsonDigestHex = Array.from(
+      jsonCtx.hmac("sha256", "whsec", jsonCtx.request.rawBody),
+      (b) => b.toString(16).padStart(2, "0"),
+    ).join("");
+    expect(jsonCtx.safeEqual(`sha256=${jsonDigestHex}`, sig)).toBe(true);
   });
 });

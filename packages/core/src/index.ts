@@ -9,5 +9,7 @@
 export * from "./context/index.ts";
 export * from "./engine/index.ts";
 export * from "./logging/index.ts";
+export * from "./platform/index.ts";
 export * from "./queue/index.ts";
 export * from "./registry/index.ts";
+export * from "./storage/index.ts";

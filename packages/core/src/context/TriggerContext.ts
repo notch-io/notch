@@ -1,78 +1,119 @@
 /**
- * Runtime `ITriggerFunctions` implementation passed to `trigger` nodes.
+ * Runtime v1 `TriggerContext` implementation passed to `trigger` nodes (`Node.start(ctx)`).
  *
  * @module @notch/core/context
  */
 
 import type {
-  ICompiledNode,
-  INodeExecutionData,
-  ITriggerFunctions,
+  Item,
   JsonValue,
-  TriggerMode,
-} from "@notch/workflow";
+  TimerHandle,
+  TriggerContext as ITriggerContext,
+} from "@notch/node-api";
+import type { ICompiledNode, JsonValue as WfJsonValue } from "@notch/workflow";
 import {
-  createStaticExpressionContext,
-  evaluateParameterTree,
-} from "./ParameterResolver.ts";
+  createHttpCapability,
+  createTimerCapabilities,
+} from "../engine/Capabilities.ts";
+import {
+  type IPathResolutionContext,
+  resolveAndValidateParam,
+} from "../engine/ParamResolver.ts";
+import { StateStore } from "../storage/index.ts";
+import { createStaticExpressionContext } from "./ParameterResolver.ts";
 
-/** Options required to construct a `TriggerContext`. */
+/** Options required to construct a v1 `TriggerContext`. */
 export interface ITriggerContextOptions {
-  /** Compiled trigger node metadata. */
   node: ICompiledNode;
-  /** Activation mode (`"manual"` for one-shot runs, `"trigger"` for daemon). */
-  mode?: TriggerMode;
-  /** Callback invoked when the trigger emits items. */
-  onEmit: (data: INodeExecutionData[][]) => void;
-  /** Callback invoked when the trigger encounters an asynchronous error. */
-  onError: (error: Error) => void;
-  /** Cancellation signal aborted on shutdown or unregister. */
-  abortSignal: AbortSignal;
-  /** Credentials/secrets map for static parameter expressions. */
+  mode?: "manual" | "daemon";
+  signal: AbortSignal;
+  onEmit: (items: Item[]) => Promise<{ accepted: boolean }>;
+  onFail: (error: Error) => void;
+  onLog?: (
+    level: "info" | "warn" | "error",
+    message: string,
+    data?: JsonValue,
+  ) => void;
   creds?: Record<string, JsonValue>;
-  /** Environment variables map for static parameter expressions. */
   env?: Record<string, string | undefined>;
+  expressionCache?: Map<string, unknown>;
+  pathContext?: IPathResolutionContext;
+  stateStore?: StateStore;
 }
 
 /**
- * Concrete trigger context for long-lived `trigger` nodes.
+ * Concrete v1 `TriggerContext` for `trigger` nodes.
  */
-export class TriggerContext implements ITriggerFunctions {
-  constructor(private readonly options: ITriggerContextOptions) {}
+export class TriggerContext implements ITriggerContext {
+  readonly signal: AbortSignal;
+  readonly mode: "manual" | "daemon";
+  readonly state: ITriggerContext["state"];
+  readonly http: ITriggerContext["http"];
 
-  /** @inheritdoc */
-  emit(data: INodeExecutionData[][]): void {
-    this.options.onEmit(data);
+  private readonly timers: ReturnType<typeof createTimerCapabilities>;
+  private readonly store: StateStore;
+
+  constructor(private readonly options: ITriggerContextOptions) {
+    this.signal = options.signal;
+    this.mode = options.mode ?? "daemon";
+    this.store =
+      options.stateStore ??
+      new StateStore(
+        options.pathContext?.workflowName ?? "trigger",
+        options.pathContext?.homeDir,
+        true,
+      );
+    this.state = {
+      get: (key: string) => this.store.get(options.node.definition.name, key),
+      set: (key: string, value: JsonValue) =>
+        this.store.set(options.node.definition.name, key, value),
+    };
+    this.http = createHttpCapability(options.signal);
+    this.timers = createTimerCapabilities(options.signal, options.onFail);
   }
 
   /** @inheritdoc */
-  emitError(error: Error): void {
-    this.options.onError(error);
-  }
-
-  /** @inheritdoc */
-  getMode(): TriggerMode {
-    return this.options.mode ?? "trigger";
-  }
-
-  /** @inheritdoc */
-  getNodeParameter<T extends JsonValue = JsonValue>(
-    parameterName: string,
-    fallbackValue?: T,
-  ): T {
-    const raw = this.options.node.definition.params?.[parameterName];
-    if (raw === undefined) {
-      return fallbackValue as T;
-    }
-    const evaluated = evaluateParameterTree(
-      raw,
-      createStaticExpressionContext(this.options.creds, this.options.env),
+  async param<T extends JsonValue = JsonValue>(name: string): Promise<T> {
+    const exprCtx = createStaticExpressionContext(
+      (this.options.creds ?? {}) as Record<string, WfJsonValue>,
+      this.options.env ?? {},
     );
-    return (evaluated === undefined ? fallbackValue : evaluated) as T;
+    return resolveAndValidateParam<T>(this.options.node, name, exprCtx, {
+      ...(this.options.expressionCache
+        ? { expressionCache: this.options.expressionCache }
+        : {}),
+      ...(this.options.pathContext
+        ? { pathContext: this.options.pathContext }
+        : {}),
+    });
   }
 
   /** @inheritdoc */
-  getAbortSignal(): AbortSignal {
-    return this.options.abortSignal;
+  log(
+    level: "info" | "warn" | "error",
+    message: string,
+    data?: JsonValue,
+  ): void {
+    this.options.onLog?.(level, message, data);
+  }
+
+  /** @inheritdoc */
+  async emit(items: Item[]): Promise<{ accepted: boolean }> {
+    return this.options.onEmit(items);
+  }
+
+  /** @inheritdoc */
+  fail(error: Error): void {
+    this.options.onFail(error);
+  }
+
+  /** @inheritdoc */
+  at(when: Date, fn: () => void | Promise<void>): TimerHandle {
+    return this.timers.at(when, fn);
+  }
+
+  /** @inheritdoc */
+  every(ms: number, fn: () => void | Promise<void>): TimerHandle {
+    return this.timers.every(ms, fn);
   }
 }

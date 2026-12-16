@@ -1,6 +1,25 @@
 export {
-  WorkflowExecute,
-  type IWorkflowExecuteOptions,
+  createHttpCapability,
+  createProcessCapability,
+  createRunJavaScriptCapability,
+  createTimerCapabilities,
+} from "./Capabilities.ts";
+export { gatherNodeInputs, selectEntryPlan } from "./ExecutionPlan.ts";
+export { type INodeInvokeResult, invokeActionNode } from "./NodeInvoker.ts";
+export {
+  type IPathResolutionContext,
+  resolveAndValidateParam,
+} from "./ParamResolver.ts";
+export {
+  computeBackoffWithJitter,
+  isRetryableError,
+  normalizeRetryConfig,
+  sleepWithAbort,
+  toItemError,
+} from "./RetryPolicy.ts";
+export {
+  type INodeRunSummary,
+  type IWorkflowRunOptions,
   type IWorkflowRunResult,
-  type WorkflowRunStatus,
-} from "./WorkflowExecute.ts";
+  WorkflowExecutor,
+} from "./WorkflowExecutor.ts";

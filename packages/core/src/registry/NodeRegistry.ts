@@ -7,10 +7,10 @@
 
 import { readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import type { Node as INodeV1 } from "@notch/node-api";
 import {
   assertPathContainment,
   type IActionSchema,
-  type INodeType,
   loadAndValidateActionSchema,
 } from "@notch/workflow";
 
@@ -18,8 +18,8 @@ import {
 export interface IRegisteredNode {
   /** Validated `action.yaml` metadata. */
   schema: IActionSchema;
-  /** Executable `INodeType` implementation. */
-  implementation: INodeType;
+  /** Executable v1 `Node` implementation. */
+  implementation: INodeV1;
 }
 
 /**
@@ -34,7 +34,7 @@ export class NodeRegistry {
    * @param schema - Validated `IActionSchema`.
    * @param implementation - Node implementation.
    */
-  register(schema: IActionSchema, implementation: INodeType): void {
+  register(schema: IActionSchema, implementation: INodeV1): void {
     this.nodes.set(schema.name, { schema, implementation });
   }
 
@@ -61,13 +61,13 @@ export class NodeRegistry {
     const mainPath = await assertPathContainment(nodeDirPath, schema.runs.main);
 
     const mod = (await import(mainPath)) as {
-      default?: INodeType;
-      node?: INodeType;
+      default?: INodeV1;
+      node?: INodeV1;
     };
     const implementation = mod.default ?? mod.node;
     if (!implementation || typeof implementation !== "object") {
       throw new Error(
-        `Node "${schema.name}" entrypoint "${schema.runs.main}" must export a default INodeType`,
+        `Node "${schema.name}" entrypoint "${schema.runs.main}" must export a default Node`,
       );
     }
 

@@ -113,6 +113,78 @@ function collectBackRefs(value: JsonValue, refs: Set<string>): void {
 }
 
 /**
+ * Validates `={{ ... }}` expression syntax and checks for blocked property accesses
+ * at compile time without executing the expression.
+ *
+ * @param template - Raw string parameter value.
+ */
+export function validateExpressionSyntax(template: string): void {
+  const trimmed = template.trim();
+  if (!trimmed.startsWith("={{") || !trimmed.endsWith("}}")) {
+    return;
+  }
+
+  const source = trimmed.slice(3, -2).trim();
+  if (source.length === 0) {
+    return;
+  }
+  if (source.length > maxExpressionLength) {
+    throw new Error(
+      `Expression exceeds maximum length (${source.length} > ${maxExpressionLength})`,
+    );
+  }
+
+  const tokens = tokenize(source);
+  const ast = new ExpressionParser(tokens).parse();
+  assertSafeAst(ast);
+}
+
+function assertSafeAst(node: AstNode): void {
+  switch (node.kind) {
+    case "literal":
+    case "ident":
+      return;
+    case "array":
+      for (const el of node.elements) assertSafeAst(el);
+      return;
+    case "object":
+      for (const entry of node.entries) {
+        if (blockedPropertyNames.has(entry.key)) {
+          throw new Error(`Blocked property name "${entry.key}"`);
+        }
+        assertSafeAst(entry.value);
+      }
+      return;
+    case "member":
+      if (blockedPropertyNames.has(node.property)) {
+        throw new Error(`Blocked property access "${node.property}"`);
+      }
+      assertSafeAst(node.object);
+      return;
+    case "index":
+      assertSafeAst(node.object);
+      assertSafeAst(node.index);
+      return;
+    case "call":
+      assertSafeAst(node.callee);
+      for (const arg of node.args) assertSafeAst(arg);
+      return;
+    case "unary":
+      assertSafeAst(node.argument);
+      return;
+    case "binary":
+      assertSafeAst(node.left);
+      assertSafeAst(node.right);
+      return;
+    case "ternary":
+      assertSafeAst(node.test);
+      assertSafeAst(node.consequent);
+      assertSafeAst(node.alternate);
+      return;
+  }
+}
+
+/**
  * Evaluates a `={{ ... }}` expression string, or returns non-expression strings unchanged.
  *
  * @param template - Parameter value or `={{ ... }}` expression.

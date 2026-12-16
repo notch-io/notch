@@ -6,6 +6,7 @@
  */
 
 export * from "./compiler/index.ts";
+export * from "./diagnostics/index.ts";
 export * from "./expressions/index.ts";
 export * from "./lineage/index.ts";
 export * from "./types/index.ts";

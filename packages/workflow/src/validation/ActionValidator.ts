@@ -6,6 +6,7 @@
 
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
+import { didYouMean, NotchDiagnosticError } from "../diagnostics/index.ts";
 import type {
   ActionParamType,
   IActionParamSchema,
@@ -75,7 +76,11 @@ export async function parseYamlFile(
   maxBytes: number = maxYamlBytes,
 ): Promise<unknown> {
   if (!isAbsolute(filePath)) {
-    throw new Error(`YAML path must be absolute: "${filePath}"`);
+    throw new NotchDiagnosticError({
+      message: `YAML path must be absolute: "${filePath}"`,
+      location: filePath,
+      hint: "Provide a full absolute path starting with '/' (or drive root on Windows).",
+    });
   }
 
   const file = Bun.file(filePath);
@@ -117,7 +122,11 @@ export async function assertPathContainment(
 
   const rel = relative(realBase, realTarget);
   if (rel.startsWith("..") || isAbsolute(rel)) {
-    throw new Error(`Path "${targetPath}" escapes base directory "${baseDir}"`);
+    throw new NotchDiagnosticError({
+      message: `Path "${targetPath}" escapes base directory "${baseDir}"`,
+      location: `${baseDir} -> ${targetPath}`,
+      hint: "Keep runs.main and node files strictly inside the node package directory.",
+    });
   }
 
   return realTarget;
@@ -256,11 +265,24 @@ export function validateNodeParams(
   const input: Record<string, JsonValue> = rawParams ? { ...rawParams } : {};
   const result: JsonObject = {};
 
+  const validParamNames = Object.keys(schema.params);
   for (const key of Object.keys(input)) {
     if (!(key in schema.params)) {
-      throw new Error(
-        `Node "${nodeName}" (${schema.name}): unknown parameter "${key}"`,
+      const suggestion = didYouMean(key, validParamNames);
+      const hints: string[] = [];
+      if (suggestion) {
+        hints.push(`Did you mean "${suggestion}"?`);
+      }
+      hints.push(
+        validParamNames.length > 0
+          ? `Available params: ${validParamNames.join(", ")}`
+          : `Node "${schema.name}" accepts no parameters`,
       );
+      throw new NotchDiagnosticError({
+        message: `Unknown parameter "${key}" on node "${nodeName}" (${schema.name})`,
+        location: `nodes.${nodeName}.params.${key}`,
+        hint: hints.join(" "),
+      });
     }
   }
 
@@ -270,9 +292,11 @@ export function validateNodeParams(
       if (paramSchema.default !== undefined) {
         result[paramName] = paramSchema.default;
       } else if (paramSchema.required) {
-        throw new Error(
-          `Node "${nodeName}" (${schema.name}): missing required parameter "${paramName}"`,
-        );
+        throw new NotchDiagnosticError({
+          message: `Missing required parameter "${paramName}" on node "${nodeName}" (${schema.name})`,
+          location: `nodes.${nodeName}.params.${paramName}`,
+          hint: `Add "${paramName}" (${paramSchema.type}) to nodes.${nodeName}.params.`,
+        });
       }
       continue;
     }
@@ -402,14 +426,26 @@ function validateStaticParamValue(
       break;
     case "path":
       if (typeof value !== "string" || !isAbsolute(value)) {
-        throw new Error(`${label} must be an absolute path`);
+        throw new NotchDiagnosticError({
+          message: `${label} must be an absolute path`,
+          location: label,
+          hint: "Use an absolute path (e.g. /var/data/file.json).",
+        });
       }
       break;
     case "enum":
       if (typeof value !== "string" || !schema.values?.includes(value)) {
-        throw new Error(
-          `${label} must be one of [${schema.values?.join(", ") ?? ""}]`,
-        );
+        const suggestion =
+          typeof value === "string" && schema.values
+            ? didYouMean(value, schema.values)
+            : undefined;
+        throw new NotchDiagnosticError({
+          message: `${label} must be one of [${schema.values?.join(", ") ?? ""}]`,
+          location: label,
+          hint: suggestion
+            ? `Did you mean "${suggestion}"?`
+            : `Allowed values: ${schema.values?.join(", ") ?? ""}`,
+        });
       }
       break;
     case "string[]":

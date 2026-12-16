@@ -6,8 +6,12 @@
  * @module @notch/workflow/compiler
  */
 
-import { isAbsolute } from "node:path";
-import { extractBackReferences } from "../expressions/index.ts";
+import { isAbsolute, resolve } from "node:path";
+import { didYouMean, NotchDiagnosticError } from "../diagnostics/index.ts";
+import {
+  extractBackReferences,
+  validateExpressionSyntax,
+} from "../expressions/index.ts";
 import type {
   IActionSchema,
   ICompiledEdge,
@@ -131,25 +135,31 @@ export function compileWorkflowDefinition(
   resolveSchema: SchemaResolver,
 ): ICompiledWorkflow {
   if (definition.log !== undefined && !isAbsolute(definition.log)) {
-    throw new Error(
-      `Workflow "${definition.name}": "log" path must be absolute`,
-    );
+    throw new NotchDiagnosticError({
+      message: `Workflow "${definition.name}": "log" path must be absolute`,
+      location: `${definition.name}.log`,
+      hint: "Set log to an absolute file path (e.g. /tmp/notch-flow.log).",
+    });
   }
 
   const compiledNodes = new Map<string, ICompiledNode>();
 
   for (const nodeDef of definition.nodes) {
     if (compiledNodes.has(nodeDef.name)) {
-      throw new Error(
-        `Workflow "${definition.name}": duplicate node name "${nodeDef.name}"`,
-      );
+      throw new NotchDiagnosticError({
+        message: `Duplicate node name "${nodeDef.name}" in workflow "${definition.name}"`,
+        location: `nodes.${nodeDef.name}`,
+        hint: "Every node in a workflow must have a unique name.",
+      });
     }
 
     const schema = resolveSchema(nodeDef.type);
     if (!schema) {
-      throw new Error(
-        `Workflow "${definition.name}": unknown node type "${nodeDef.type}" on node "${nodeDef.name}"`,
-      );
+      throw new NotchDiagnosticError({
+        message: `Unknown node type "${nodeDef.type}" on node "${nodeDef.name}"`,
+        location: `nodes.${nodeDef.name}.type`,
+        hint: "Run `notch nodes list` to see available node types.",
+      });
     }
 
     const normalizedParams = validateNodeParams(
@@ -157,6 +167,7 @@ export function compileWorkflowDefinition(
       nodeDef.params,
       nodeDef.name,
     );
+    validateParamExpressions(nodeDef.name, normalizedParams);
 
     const normalizedDef: IWorkflowNodeDefinition = {
       ...nodeDef,
@@ -185,17 +196,28 @@ export function compileWorkflowDefinition(
   }
 
   for (const conn of definition.connections) {
+    const allNodeNames = [...compiledNodes.keys()];
     const sourceNode = compiledNodes.get(conn.from);
     if (!sourceNode) {
-      throw new Error(
-        `Workflow "${definition.name}": connection references unknown source node "${conn.from}"`,
-      );
+      const suggestion = didYouMean(conn.from, allNodeNames);
+      throw new NotchDiagnosticError({
+        message: `Connection references unknown source node "${conn.from}"`,
+        location: `connections.${conn.from}->${conn.to}`,
+        hint: suggestion
+          ? `Did you mean "${suggestion}"?`
+          : `Declared nodes: ${allNodeNames.join(", ")}`,
+      });
     }
     const targetNode = compiledNodes.get(conn.to);
     if (!targetNode) {
-      throw new Error(
-        `Workflow "${definition.name}": connection references unknown target node "${conn.to}"`,
-      );
+      const suggestion = didYouMean(conn.to, allNodeNames);
+      throw new NotchDiagnosticError({
+        message: `Connection references unknown target node "${conn.to}"`,
+        location: `connections.${conn.from}->${conn.to}`,
+        hint: suggestion
+          ? `Did you mean "${suggestion}"?`
+          : `Declared nodes: ${allNodeNames.join(", ")}`,
+      });
     }
 
     const sourceOutputIndex = resolveOutputPortIndex(
@@ -225,7 +247,11 @@ export function compileWorkflowDefinition(
   // Detect cycles using Kahn's topological sort
   assertAcyclic(definition.name, compiledNodes, incomingCount);
 
+  // Detect static resource collisions (duplicate webhook paths or shared write targets)
+  assertNoResourceCollisions(definition.name, compiledNodes);
+
   // Scan all node parameters for $('NodeName') back-references
+  const allNodeNames = [...compiledNodes.keys()];
   for (const [nodeName, compiled] of compiledNodes.entries()) {
     const params = compiled.definition.params;
     if (!params) {
@@ -235,9 +261,14 @@ export function compileWorkflowDefinition(
     for (const refNode of refs) {
       const target = compiledNodes.get(refNode);
       if (!target) {
-        throw new Error(
-          `Workflow "${definition.name}": node "${nodeName}" references unknown node "$('${refNode}')"`,
-        );
+        const suggestion = didYouMean(refNode, allNodeNames);
+        throw new NotchDiagnosticError({
+          message: `Node "${nodeName}" references unknown node "$('${refNode}')"`,
+          location: `nodes.${nodeName}.params`,
+          hint: suggestion
+            ? `Did you mean "$('${suggestion}')"?`
+            : `Declared nodes: ${allNodeNames.join(", ")}`,
+        });
       }
       if (!target.backReferencedBy.includes(nodeName)) {
         target.backReferencedBy.push(nodeName);
@@ -301,9 +332,106 @@ function assertAcyclic(
   }
 
   if (visited !== nodes.size) {
-    throw new Error(
-      `Workflow "${workflowName}": graph contains a cycle, which is not permitted`,
+    const cycleNodes = [...inDegree.entries()]
+      .filter(([, deg]) => deg > 0)
+      .map(([name]) => name);
+    throw new NotchDiagnosticError({
+      message: `Workflow "${workflowName}": graph contains a cycle, which is not permitted`,
+      location: `nodes.[${cycleNodes.join(", ")}]`,
+      hint: "Remove the back-edge between these nodes so execution forms a DAG.",
+    });
+  }
+}
+
+function validateParamExpressions(
+  nodeName: string,
+  value: unknown,
+  pathSuffix = "",
+): void {
+  if (typeof value === "string") {
+    try {
+      validateExpressionSyntax(value);
+    } catch (err) {
+      throw new NotchDiagnosticError({
+        message: `Invalid expression in node "${nodeName}"${pathSuffix}: ${err instanceof Error ? err.message : String(err)}`,
+        location: `nodes.${nodeName}.params${pathSuffix}`,
+        hint: "Check ={{ ... }} syntax and avoid blocked properties (__proto__, constructor, prototype).",
+      });
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, i) =>
+      validateParamExpressions(nodeName, item, `${pathSuffix}[${i}]`),
     );
+    return;
+  }
+  if (typeof value === "object" && value !== null) {
+    for (const [k, v] of Object.entries(value)) {
+      validateParamExpressions(nodeName, v, `${pathSuffix}.${k}`);
+    }
+  }
+}
+
+function assertNoResourceCollisions(
+  workflowName: string,
+  nodes: Map<string, ICompiledNode>,
+): void {
+  const webhookPaths = new Map<string, string>();
+  const writePaths = new Map<string, string>();
+
+  for (const [nodeName, compiled] of nodes.entries()) {
+    const params = compiled.definition.params ?? {};
+
+    if (compiled.schema.kind === "webhook" && typeof params.path === "string") {
+      const normalized = params.path.startsWith("/")
+        ? params.path
+        : `/${params.path}`;
+      const existing = webhookPaths.get(normalized);
+      if (existing) {
+        throw new NotchDiagnosticError({
+          message: `Duplicate webhook route "${normalized}" in workflow "${workflowName}"`,
+          location: `nodes.${nodeName}.params.path`,
+          hint: `Route "${normalized}" is already bound by node "${existing}". Use a distinct webhook path.`,
+        });
+      }
+      webhookPaths.set(normalized, nodeName);
+    }
+
+    if (
+      compiled.definition.type === "files" &&
+      params.operation === "write" &&
+      typeof params.filePath === "string" &&
+      isAbsolute(params.filePath)
+    ) {
+      const target = resolve(params.filePath);
+      const existing = writePaths.get(target);
+      if (existing) {
+        throw new NotchDiagnosticError({
+          message: `Concurrent write collision on "${target}" in workflow "${workflowName}"`,
+          location: `nodes.${nodeName}.params.filePath`,
+          hint: `Node "${existing}" also writes to "${target}". Use separate file paths to avoid race conditions.`,
+        });
+      }
+      writePaths.set(target, nodeName);
+    }
+
+    if (
+      compiled.definition.type === "removeDuplicates" &&
+      typeof params.stateFile === "string" &&
+      isAbsolute(params.stateFile)
+    ) {
+      const target = resolve(params.stateFile);
+      const existing = writePaths.get(target);
+      if (existing) {
+        throw new NotchDiagnosticError({
+          message: `State file collision on "${target}" in workflow "${workflowName}"`,
+          location: `nodes.${nodeName}.params.stateFile`,
+          hint: `Node "${existing}" already uses "${target}". Give each removeDuplicates node its own stateFile.`,
+        });
+      }
+      writePaths.set(target, nodeName);
+    }
   }
 }
 
@@ -326,9 +454,14 @@ function resolveOutputPortIndex(
 
   const idx = node.schema.outputs.indexOf(fromOutput);
   if (idx === -1) {
-    throw new Error(
-      `Node "${node.definition.name}": unknown output port "${fromOutput}"`,
-    );
+    const suggestion = didYouMean(fromOutput, node.schema.outputs);
+    throw new NotchDiagnosticError({
+      message: `Node "${node.definition.name}": unknown output port "${fromOutput}"`,
+      location: `nodes.${node.definition.name}`,
+      hint: suggestion
+        ? `Did you mean "${suggestion}"? Available outputs: ${node.schema.outputs.join(", ")}`
+        : `Available outputs: ${node.schema.outputs.join(", ")}`,
+    });
   }
   return idx;
 }

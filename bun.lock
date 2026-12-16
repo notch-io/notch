@@ -8,6 +8,18 @@
         "@types/bun": "^1.4.5",
       },
     },
+    "packages/cli": {
+      "name": "@notch/cli",
+      "version": "0.1.0",
+      "bin": {
+        "notch": "./src/index.ts",
+      },
+      "dependencies": {
+        "@notch/core": "workspace:*",
+        "@notch/nodes-base": "workspace:*",
+        "@notch/workflow": "workspace:*",
+      },
+    },
     "packages/core": {
       "name": "@notch/core",
       "version": "0.1.0",
@@ -29,6 +41,8 @@
     },
   },
   "packages": {
+    "@notch/cli": ["@notch/cli@workspace:packages/cli"],
+
     "@notch/core": ["@notch/core@workspace:packages/core"],
 
     "@notch/nodes-base": ["@notch/nodes-base@workspace:packages/nodes-base"],

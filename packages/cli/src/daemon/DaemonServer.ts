@@ -22,6 +22,7 @@ import {
   type INodeExecutionData,
   type ITriggerResponse,
   type JsonValue,
+  NotchDiagnosticError,
 } from "@notch/workflow";
 import { RegistryStore } from "../registry/index.ts";
 
@@ -148,6 +149,14 @@ export class DaemonServer {
         const normalized = routePath.startsWith("/")
           ? routePath
           : `/${routePath}`;
+        const existingRoute = this.webhookRoutes.get(normalized);
+        if (existingRoute) {
+          throw new NotchDiagnosticError({
+            message: `Cross-workflow webhook route collision on "${normalized}"`,
+            location: `${workflow.name}.nodes.${compiledNode.definition.name}.params.path`,
+            hint: `Route "${normalized}" is already registered by workflow "${existingRoute.workflow.name}". Use distinct webhook paths.`,
+          });
+        }
         this.webhookRoutes.set(normalized, { workflow, node: compiledNode });
       } else if (compiledNode.schema.kind === "trigger") {
         const registered = this.registry.get(compiledNode.definition.type);

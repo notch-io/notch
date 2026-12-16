@@ -112,6 +112,7 @@ jobs:
           bun build packages/cli/src/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-darwin-x64 --outfile dist/release/notch-darwin-x64
           bun build packages/cli/src/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-darwin-arm64 --outfile dist/release/notch-darwin-arm64
           bun build packages/cli/src/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-windows-x64 --outfile dist/release/notch-windows-x64.exe
+          (cd dist/release && sha256sum * > SHA256SUMS.txt)
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

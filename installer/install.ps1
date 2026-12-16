@@ -31,23 +31,39 @@ if ($Arch -ne "X64") {
 $Asset = "notch-windows-x64.exe"
 
 if ($Version -eq "latest") {
-  $Url = "https://github.com/$Repo/releases/latest/download/$Asset"
+  $BaseUrl = "https://github.com/$Repo/releases/latest/download"
 } else {
   $Tag = if ($Version.StartsWith("v")) { $Version } else { "v$Version" }
-  $Url = "https://github.com/$Repo/releases/download/$Tag/$Asset"
+  $BaseUrl = "https://github.com/$Repo/releases/download/$Tag"
 }
+$Url = "$BaseUrl/$Asset"
+$SumsUrl = "$BaseUrl/SHA256SUMS.txt"
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $Dest = Join-Path $InstallDir "notch.exe"
 $TmpFile = Join-Path $InstallDir ("notch.tmp." + [guid]::NewGuid().ToString("N") + ".exe")
+$TmpSums = Join-Path $InstallDir ("notch.sums." + [guid]::NewGuid().ToString("N") + ".txt")
 
 Write-Host "Downloading $Asset from $Url..."
 try {
   Invoke-WebRequest -Uri $Url -OutFile $TmpFile -UseBasicParsing
+  Invoke-WebRequest -Uri $SumsUrl -OutFile $TmpSums -UseBasicParsing
+  $SumLine = Get-Content $TmpSums | Where-Object { $_ -match "\s+$([regex]::Escape($Asset))$" } | Select-Object -First 1
+  if (-not $SumLine) {
+    throw "Checksum for $Asset not found in SHA256SUMS.txt"
+  }
+  $ExpectedHash = ($SumLine -split "\s+")[0].ToLowerInvariant()
+  $ActualHash = (Get-FileHash -Path $TmpFile -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($ActualHash -ne $ExpectedHash) {
+    throw "SHA-256 mismatch for $Asset (expected $ExpectedHash, got $ActualHash)"
+  }
   Move-Item -Force -Path $TmpFile -Destination $Dest
 } finally {
   if (Test-Path $TmpFile) {
     Remove-Item -Force $TmpFile -ErrorAction SilentlyContinue
+  }
+  if (Test-Path $TmpSums) {
+    Remove-Item -Force $TmpSums -ErrorAction SilentlyContinue
   }
 }
 

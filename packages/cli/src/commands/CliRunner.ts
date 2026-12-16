@@ -16,7 +16,14 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { NodeRegistry, WorkflowExecutor } from "@notch/core";
+import {
+  buildSecretList,
+  NodeRegistry,
+  queryJournalRuns,
+  redactLogValue,
+  redactText,
+  WorkflowExecutor,
+} from "@notch/core";
 import { nodeApiDts } from "@notch/node-api";
 import { compileWorkflowFromFile } from "@notch/workflow";
 import cliPkg from "../../package.json";
@@ -74,6 +81,10 @@ export async function runCli(
         return await handleRun(args.slice(1), io, store);
       case "serve":
         return await handleServe(args.slice(1), io, store);
+      case "stop":
+        return await handleStop(io, store);
+      case "runs":
+        return await handleRuns(args.slice(1), io, store);
       case "workflow":
         return await handleWorkflow(args.slice(1), io, store);
       case "logs":
@@ -146,6 +157,7 @@ async function handleRun(
 
   const registry = await createLoadedRegistry(store);
   const creds = await store.loadSecrets();
+  const secretList = buildSecretList(process.env, creds);
   const compiled = await compileWorkflowFromFile(workflowPath, (type) =>
     registry.getSchema(type),
   );
@@ -159,7 +171,10 @@ async function handleRun(
 
   if (!result.ok) {
     io.stderr(
-      `Workflow "${compiled.name}" failed at node "${result.error?.node ?? "unknown"}": ${result.error?.message ?? "Unknown error"}`,
+      redactText(
+        `Workflow "${compiled.name}" failed at node "${result.error?.node ?? "unknown"}": ${result.error?.message ?? "Unknown error"}`,
+        secretList,
+      ),
     );
     return 1;
   }
@@ -169,7 +184,7 @@ async function handleRun(
     `Workflow "${compiled.name}" completed (${result.executedNodes.length} node(s), ${items.length} output item(s)).`,
   );
   for (const item of items) {
-    io.stdout(JSON.stringify(item.json, null, 2));
+    io.stdout(JSON.stringify(redactLogValue(item.json, secretList), null, 2));
   }
   return 0;
 }
@@ -232,33 +247,176 @@ async function handleServe(
   io: ICliIo,
   store: RegistryStore,
 ): Promise<number> {
+  const hostIdx = args.indexOf("--host");
   const portIdx = args.indexOf("--port");
   const concIdx = args.indexOf("--concurrency");
+  const drainIdx = args.indexOf("--drain-timeout");
+  const host = hostIdx !== -1 ? args[hostIdx + 1] : undefined;
   const port = portIdx !== -1 ? Number(args[portIdx + 1]) : undefined;
   const concurrency = concIdx !== -1 ? Number(args[concIdx + 1]) : undefined;
+  const drainTimeoutMs =
+    drainIdx !== -1 ? Number(args[drainIdx + 1]) : undefined;
+
+  let resolveServe!: (code: number) => void;
+  const serveDone = new Promise<number>((resolve) => {
+    resolveServe = resolve;
+  });
 
   const daemon = new DaemonServer({
     store,
+    ...(host ? { host } : {}),
     ...(port !== undefined && !Number.isNaN(port) ? { port } : {}),
     ...(concurrency !== undefined && !Number.isNaN(concurrency)
       ? { concurrency }
       : {}),
+    ...(drainTimeoutMs !== undefined && !Number.isNaN(drainTimeoutMs)
+      ? { drainTimeoutMs }
+      : {}),
+    onStopRequested: () => {
+      void daemon.stop().then(() => resolveServe(0));
+    },
   });
 
   const info = await daemon.start();
   io.stdout(
-    `Notch daemon listening on http://127.0.0.1:${info.port} (${info.workflowCount} workflow(s) loaded).`,
+    `Notch daemon listening on http://${host ?? "127.0.0.1"}:${info.port} (control: 127.0.0.1:${info.controlPort}, ${info.workflowCount} workflow(s) loaded).`,
   );
 
-  await new Promise<void>((resolve) => {
-    const shutdown = () => {
-      void daemon.stop().then(resolve);
-    };
-    process.once("SIGINT", shutdown);
-    process.once("SIGTERM", shutdown);
+  let stopping = false;
+  const gracefulExit = (code: number) => {
+    if (stopping) return;
+    stopping = true;
+    void daemon.stop().then(() => resolveServe(code));
+  };
+
+  const onSig = () => gracefulExit(0);
+  const onUnhandledRejection = (reason: unknown) => {
+    console.error("[notch] unhandledRejection in daemon:", reason);
+  };
+  const onUncaughtException = (err: Error) => {
+    console.error("[notch] uncaughtException in daemon:", err);
+    gracefulExit(1);
+  };
+
+  for (const sig of ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"] as const) {
+    try {
+      process.once(sig as NodeJS.Signals, onSig);
+    } catch {
+      // Signal unsupported on this OS
+    }
+  }
+  process.on("unhandledRejection", onUnhandledRejection);
+  process.once("uncaughtException", onUncaughtException);
+
+  try {
+    return await serveDone;
+  } finally {
+    process.off("unhandledRejection", onUnhandledRejection);
+    process.off("uncaughtException", onUncaughtException);
+  }
+}
+
+async function handleStop(io: ICliIo, store: RegistryStore): Promise<number> {
+  const info = await readDaemonInfo(store);
+  if (!info) {
+    io.stderr("Notch daemon is not running.");
+    return 1;
+  }
+  const controlPort = info.controlPort ?? info.port;
+  try {
+    const res = await fetch(`http://127.0.0.1:${controlPort}/_notch/stop`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${info.token}` },
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!res.ok) {
+      io.stderr(`Failed to stop daemon (HTTP ${res.status})`);
+      return 1;
+    }
+    io.stdout("Notch daemon stopping.");
+    return 0;
+  } catch {
+    io.stderr("Notch daemon is not running.");
+    return 1;
+  }
+}
+
+async function handleRuns(
+  args: readonly string[],
+  io: ICliIo,
+  store: RegistryStore,
+): Promise<number> {
+  const jsonFlag = args.includes("--json");
+  if (args[0] === "show") {
+    const runId = args[1];
+    if (!runId) {
+      io.stderr("Usage: notch runs show <runId> [--json]");
+      return 1;
+    }
+    const runs = await queryJournalRuns(store.journalDir);
+    const match = runs.find(
+      (r) => r.runId === runId || r.runId.startsWith(runId),
+    );
+    if (!match) {
+      io.stderr(`Run "${runId}" not found in journal.`);
+      return 1;
+    }
+    if (jsonFlag) {
+      io.stdout(JSON.stringify(match, null, 2));
+      return 0;
+    }
+    io.stdout(
+      `Run ${match.runId} (${match.workflow}) status=${match.status}${match.ms !== undefined ? ` ms=${match.ms}` : ""}`,
+    );
+    if (match.error) io.stdout(`  error: ${match.error}`);
+    for (const ev of match.events) {
+      io.stdout(`  ${ev.ts}  ${ev.event}${ev.reason ? ` (${ev.reason})` : ""}`);
+    }
+    return 0;
+  }
+
+  const wfIdx = args.indexOf("--workflow");
+  const stIdx = args.indexOf("--status");
+  const workflow = wfIdx !== -1 ? args[wfIdx + 1] : undefined;
+  const status = stIdx !== -1 ? args[stIdx + 1] : undefined;
+
+  const runs = await queryJournalRuns(store.journalDir, {
+    ...(workflow ? { workflow } : {}),
+    ...(status ? { status } : {}),
   });
 
+  if (jsonFlag) {
+    io.stdout(JSON.stringify({ v: 1, runs }, null, 2));
+    return 0;
+  }
+  if (runs.length === 0) {
+    io.stdout("No runs recorded in journal.");
+    return 0;
+  }
+  for (const r of runs) {
+    io.stdout(
+      `${r.runId}  ${r.workflow.padEnd(20)}  ${r.status.padEnd(12)}  ${r.startedAt ?? r.acceptedAt ?? ""}`,
+    );
+  }
   return 0;
+}
+
+async function readDaemonInfo(
+  store: RegistryStore,
+): Promise<{ port?: number; controlPort?: number; token: string } | undefined> {
+  const file = Bun.file(store.daemonJsonPath);
+  if (!(await file.exists())) return undefined;
+  try {
+    const info = (await file.json()) as {
+      port?: number;
+      controlPort?: number;
+      token?: string;
+    };
+    if (!info.token || (!info.controlPort && !info.port)) return undefined;
+    return { ...info, token: info.token };
+  } catch {
+    return undefined;
+  }
 }
 
 async function handleLogs(
@@ -276,6 +434,7 @@ async function handleLogs(
 
   const linesIdx = args.indexOf("--lines");
   const maxLines = linesIdx !== -1 ? Number(args[linesIdx + 1]) || 50 : 50;
+  const rawJson = args.includes("--json");
 
   let logPath: string | undefined;
   if (isAbsolute(target)) {
@@ -300,15 +459,54 @@ async function handleLogs(
   }
 
   const file = Bun.file(logPath);
-  if (!(await file.exists())) {
+  const rotatedFile = Bun.file(`${logPath}.1`);
+  if (!(await file.exists()) && !(await rotatedFile.exists())) {
     io.stdout(`Log file is empty or does not exist yet: ${logPath}`);
     return 0;
   }
 
-  const text = await file.text();
-  const lines = text.trimEnd().split("\n");
-  const tail = lines.slice(-maxLines);
+  const collected: string[] = [];
+  if (await file.exists()) {
+    const text = await file.text();
+    for (const l of text.trimEnd().split("\n")) {
+      if (l) collected.push(l);
+    }
+  }
+  if (collected.length < maxLines && (await rotatedFile.exists())) {
+    const rotText = await rotatedFile.text();
+    const rotLines = rotText.trimEnd().split("\n").filter(Boolean);
+    const needed = maxLines - collected.length;
+    collected.unshift(...rotLines.slice(-needed));
+  }
+
+  const tail = collected.slice(-maxLines);
   for (const line of tail) {
+    if (rawJson) {
+      io.stdout(line);
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(line) as {
+        ts?: string;
+        runId?: string;
+        node?: string;
+        status?: string;
+        ms?: number;
+        items?: number;
+        error?: unknown;
+      };
+      if (parsed.ts && parsed.runId && parsed.node) {
+        const errPart = parsed.error
+          ? ` error=${JSON.stringify(parsed.error)}`
+          : "";
+        io.stdout(
+          `[${parsed.ts}] [${parsed.runId}] [${parsed.node}] status=${parsed.status ?? "unknown"} ms=${parsed.ms ?? 0} items=${parsed.items ?? 0}${errPart}`,
+        );
+        continue;
+      }
+    } catch {
+      // Legacy plain-text line
+    }
     io.stdout(line);
   }
   return 0;
@@ -689,28 +887,16 @@ async function handleWorkflow(
     return await handleWorkflowRemove(args.slice(1), io, store);
   }
 
-  const tokenFile = Bun.file(store.tokenPath);
-  if (!(await tokenFile.exists())) {
+  const info = await readDaemonInfo(store);
+  if (!info) {
     io.stderr("Notch daemon is not running. Start it with: notch serve");
     return 1;
   }
-
-  let info: { port?: number; token?: string };
-  try {
-    info = (await tokenFile.json()) as { port?: number; token?: string };
-  } catch {
-    io.stderr("Notch daemon is not running. Start it with: notch serve");
-    return 1;
-  }
-
-  if (!info.port || !info.token) {
-    io.stderr("Notch daemon is not running. Start it with: notch serve");
-    return 1;
-  }
+  const controlPort = info.controlPort ?? info.port!;
 
   let payload: IDaemonStatusPayload;
   try {
-    const res = await fetch(`http://127.0.0.1:${info.port}/_notch/status`, {
+    const res = await fetch(`http://127.0.0.1:${controlPort}/_notch/status`, {
       headers: { authorization: `Bearer ${info.token}` },
       signal: AbortSignal.timeout(1500),
     });
@@ -749,7 +935,7 @@ async function handleWorkflow(
   }
 
   io.stdout(
-    `Daemon: http://127.0.0.1:${info.port} (active runs: ${payload.queue.active}, queued: ${payload.queue.queued})`,
+    `Daemon: http://127.0.0.1:${info.port ?? controlPort} (active runs: ${payload.queue.active}, queued: ${payload.queue.queued})`,
   );
   if (payload.workflows.length === 0) {
     io.stdout("No workflows loaded on daemon.");
@@ -770,15 +956,10 @@ async function handleWorkflow(
 
 async function notifyDaemonReload(store: RegistryStore): Promise<boolean> {
   try {
-    const tokenFile = Bun.file(store.tokenPath);
-    if (!(await tokenFile.exists())) {
-      return false;
-    }
-    const info = (await tokenFile.json()) as { port?: number; token?: string };
-    if (!info.port || !info.token) {
-      return false;
-    }
-    const res = await fetch(`http://127.0.0.1:${info.port}/_notch/reload`, {
+    const info = await readDaemonInfo(store);
+    if (!info) return false;
+    const controlPort = info.controlPort ?? info.port!;
+    const res = await fetch(`http://127.0.0.1:${controlPort}/_notch/reload`, {
       method: "POST",
       headers: { authorization: `Bearer ${info.token}` },
       signal: AbortSignal.timeout(1000),

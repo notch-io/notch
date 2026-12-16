@@ -4,9 +4,10 @@
  * @module @notch/cli/registry
  */
 
-import { mkdir } from "node:fs/promises";
+import { mkdir, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { atomicWrite, withLock } from "@notch/core";
 import { isPlainObject, type JsonValue, parseYamlFile } from "@notch/workflow";
 
 /** Single registered workflow entry in `registry.json`. */
@@ -48,6 +49,10 @@ export class RegistryStore {
   readonly registryPath: string;
   readonly secretsPath: string;
   readonly tokenPath: string;
+  readonly daemonJsonPath: string;
+  readonly daemonLockPath: string;
+  readonly journalDir: string;
+  readonly nodesLockPath: string;
 
   constructor(homeDir: string = getNotchHome()) {
     this.homeDir = homeDir;
@@ -55,7 +60,11 @@ export class RegistryStore {
     this.customNodesDir = join(homeDir, "custom-nodes");
     this.registryPath = join(homeDir, "registry.json");
     this.secretsPath = join(homeDir, "secrets.yaml");
-    this.tokenPath = join(homeDir, "daemon.token");
+    this.tokenPath = join(homeDir, "daemon.json");
+    this.daemonJsonPath = this.tokenPath;
+    this.daemonLockPath = join(homeDir, "daemon.lock");
+    this.journalDir = join(homeDir, "journal");
+    this.nodesLockPath = join(homeDir, "nodes.lock.json");
   }
 
   /**
@@ -75,16 +84,30 @@ export class RegistryStore {
 
   /**
    * Reads `registry.json` from disk, returning an empty registry if absent.
+   * Preserves corrupt JSON as `registry.json.corrupt` instead of overwriting it.
    */
   async load(): Promise<INotchRegistryData> {
     const file = Bun.file(this.registryPath);
     if (!(await file.exists())) {
       return { workflows: {} };
     }
-    const parsed = (await file.json()) as Partial<INotchRegistryData>;
-    return {
-      workflows: parsed.workflows ?? {},
-    };
+    try {
+      const parsed = (await file.json()) as Partial<INotchRegistryData>;
+      if (!isPlainObject(parsed)) {
+        throw new Error("Root must be a JSON object");
+      }
+      return {
+        workflows: isPlainObject(parsed.workflows)
+          ? (parsed.workflows as Record<string, IRegisteredWorkflowEntry>)
+          : {},
+      };
+    } catch (err) {
+      const corruptPath = `${this.registryPath}.corrupt`;
+      await rename(this.registryPath, corruptPath).catch(() => undefined);
+      throw new Error(
+        `Corrupt registry.json preserved at "${corruptPath}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /**
@@ -94,11 +117,13 @@ export class RegistryStore {
    */
   async save(data: INotchRegistryData): Promise<void> {
     await mkdir(this.homeDir, { recursive: true });
-    await Bun.write(this.registryPath, `${JSON.stringify(data, null, 2)}\n`);
+    await atomicWrite(this.registryPath, `${JSON.stringify(data, null, 2)}\n`, {
+      mode: 0o600,
+    });
   }
 
   /**
-   * Adds or updates a workflow registration by name.
+   * Adds or updates a workflow registration by name under an exclusive file lock.
    *
    * @param name - Workflow name.
    * @param absPath - Absolute path to the workflow `.yaml` file.
@@ -110,19 +135,21 @@ export class RegistryStore {
     if (!isAbsolute(absPath)) {
       throw new Error(`Workflow path must be absolute: "${absPath}"`);
     }
-    const data = await this.load();
-    const entry: IRegisteredWorkflowEntry = {
-      name,
-      path: absPath,
-      addedAt: new Date().toISOString(),
-    };
-    data.workflows[name] = entry;
-    await this.save(data);
-    return entry;
+    return withLock(`${this.registryPath}.lock`, async () => {
+      const data = await this.load();
+      const entry: IRegisteredWorkflowEntry = {
+        name,
+        path: absPath,
+        addedAt: new Date().toISOString(),
+      };
+      data.workflows[name] = entry;
+      await this.save(data);
+      return entry;
+    });
   }
 
   /**
-   * Removes a workflow registration by workflow name or absolute file path.
+   * Removes a workflow registration by workflow name or absolute file path under lock.
    *
    * @param nameOrAbsPath - Workflow name or absolute `.yaml` path.
    * @returns The removed entry, or `undefined` if not found.
@@ -130,22 +157,24 @@ export class RegistryStore {
   async removeWorkflow(
     nameOrAbsPath: string,
   ): Promise<IRegisteredWorkflowEntry | undefined> {
-    const data = await this.load();
-    if (nameOrAbsPath in data.workflows) {
-      const removed = data.workflows[nameOrAbsPath]!;
-      delete data.workflows[nameOrAbsPath];
-      await this.save(data);
-      return removed;
-    }
-
-    for (const [name, entry] of Object.entries(data.workflows)) {
-      if (entry.path === nameOrAbsPath) {
-        delete data.workflows[name];
+    return withLock(`${this.registryPath}.lock`, async () => {
+      const data = await this.load();
+      if (nameOrAbsPath in data.workflows) {
+        const removed = data.workflows[nameOrAbsPath]!;
+        delete data.workflows[nameOrAbsPath];
         await this.save(data);
-        return entry;
+        return removed;
       }
-    }
 
-    return undefined;
+      for (const [name, entry] of Object.entries(data.workflows)) {
+        if (entry.path === nameOrAbsPath) {
+          delete data.workflows[name];
+          await this.save(data);
+          return entry;
+        }
+      }
+
+      return undefined;
+    });
   }
 }

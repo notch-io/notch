@@ -168,7 +168,7 @@ runs:
     }
     return {
       items: [{ json: { body: ctx.request.json() } }],
-      response: { status: 200, body: { ok: true } },
+      response: { body: { ok: true } },
     };
   },
 };
@@ -462,7 +462,7 @@ connections: []
         },
         body: JSON.stringify({ ping: true }),
       });
-      expect(ok.status).toBe(200);
+      expect(ok.status).toBe(202);
 
       const wfIo = createTestIo();
       expect(await runCli(["workflow"], wfIo.io, store)).toBe(0);
@@ -522,7 +522,7 @@ connections:
     expect(await runCli(["run", secretFlowPath], ioRes.io, store)).toBe(0);
 
     const logText = await Bun.file(secretLogPath).text();
-    expect(logText).toContain("[CheckSecret]");
+    expect(logText).toContain('"node":"CheckSecret"');
     expect(logText).not.toContain("ghp_supersecretvalue999");
   });
 
@@ -733,7 +733,7 @@ connections:
       let accepted = 0;
       let rejected = 0;
       for (const res of responses) {
-        if (res.status === 200) accepted++;
+        if (res.status === 202 || res.status === 200) accepted++;
         else if (res.status === 429) rejected++;
       }
 
@@ -806,5 +806,108 @@ export default node;
     const dts = await Bun.file(join(nodeDir, "notch-node.d.ts")).text();
     expect(dts).toContain("NODE_API_VERSION = 1");
     expect(dts).toContain("export interface RunContext");
+  });
+
+  it("handles concurrent registry writes and preserves corrupt registry.json (T-301)", async () => {
+    const store = new RegistryStore(notchHome);
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        store.addWorkflow(`wf-${i}`, join(tempRoot, `wf-${i}.yaml`)),
+      ),
+    );
+    const loaded = await store.load();
+    expect(Object.keys(loaded.workflows).length).toBe(20);
+
+    await Bun.write(store.registryPath, "{corrupt json");
+    await expect(store.load()).rejects.toThrow(
+      "Corrupt registry.json preserved",
+    );
+    expect(await Bun.file(`${store.registryPath}.corrupt`).exists()).toBe(true);
+  });
+
+  it("isolates broken workflows on daemon reload, enforces webhook HTTP limits, and journals interrupted runs (T-302, T-304, T-305)", async () => {
+    const store = new RegistryStore(notchHome);
+    const goodPath = join(tempRoot, "good.yaml");
+    const badPath = join(tempRoot, "bad.yaml");
+    await Bun.write(
+      goodPath,
+      `notch: 1
+name: good-hook
+nodes:
+  - name: Hook
+    type: webhook
+    params:
+      path: /hooks/good
+      authType: none
+connections: []
+`,
+    );
+    await Bun.write(
+      badPath,
+      `notch: 1\nname: bad-hook\nnodes: []\nconnections: []\n`,
+    );
+
+    await store.addWorkflow("good-hook", goodPath);
+    await store.addWorkflow("bad-hook", badPath);
+
+    // Seed an incomplete run in journal to verify startup interrupted recovery
+    const { RunJournal } = await import("@notch/core");
+    const seedJournal = new RunJournal(store.journalDir);
+    await seedJournal.record({
+      event: "started",
+      runId: "crashed-run-1",
+      workflow: "good-hook",
+      status: "started",
+    });
+    await seedJournal.flush();
+
+    const daemon = new DaemonServer({ port: 0, store, maxBodyBytes: 64 });
+    const started = await daemon.start();
+
+    try {
+      // Good workflow still serves 202 despite bad-hook failing to compile
+      const okRes = await fetch(`http://127.0.0.1:${started.port}/hooks/good`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ok: 1 }),
+      });
+      expect(okRes.status).toBe(202);
+
+      // Method not allowed (GET on POST-only route) -> 405
+      const badMethod = await fetch(
+        `http://127.0.0.1:${started.port}/hooks/good`,
+        { method: "GET" },
+      );
+      expect(badMethod.status).toBe(405);
+
+      // Oversized body (>64 bytes) -> 413
+      const bigBody = await fetch(
+        `http://127.0.0.1:${started.port}/hooks/good`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ data: "x".repeat(100) }),
+        },
+      );
+      expect(bigBody.status).toBe(413);
+
+      // Verify notch runs lists interrupted run from startup recovery
+      const runsIo = createTestIo();
+      expect(
+        await runCli(
+          ["runs", "--status", "interrupted", "--json"],
+          runsIo.io,
+          store,
+        ),
+      ).toBe(0);
+      const runsPayload = JSON.parse(runsIo.stdoutLines.join("\n")) as {
+        runs: Array<{ runId: string; status: string }>;
+      };
+      expect(runsPayload.runs.some((r) => r.runId === "crashed-run-1")).toBe(
+        true,
+      );
+    } finally {
+      await daemon.stop();
+    }
   });
 });

@@ -7,6 +7,8 @@
 
 /** Options used to construct a `NotchDiagnosticError`. */
 export interface IDiagnosticOptions {
+  /** Stable machine-readable diagnostic code (e.g. `"WF_UNKNOWN_KEY"`). */
+  code?: string;
   /** Primary human-readable error message. */
   message: string;
   /** Location pointer (e.g. `"nodes.Fetch.params.url"`). */
@@ -16,17 +18,29 @@ export interface IDiagnosticOptions {
 }
 
 /**
- * Structured compile/validation error with location and actionable hints.
+ * Structured compile/validation error with code, location, and actionable hints.
  */
 export class NotchDiagnosticError extends Error {
+  readonly code: string;
   readonly location: string | undefined;
   readonly hint: string | undefined;
+  readonly errors: readonly IDiagnosticOptions[];
 
-  constructor(options: IDiagnosticOptions) {
-    super(formatDiagnostic(options));
+  constructor(
+    options: IDiagnosticOptions,
+    errors?: readonly IDiagnosticOptions[],
+  ) {
+    const allErrors = errors && errors.length > 0 ? errors : [options];
+    super(
+      allErrors.length === 1
+        ? formatDiagnostic(allErrors[0]!)
+        : allErrors.map((e) => formatDiagnostic(e)).join("\n\n"),
+    );
     this.name = "NotchDiagnosticError";
+    this.code = options.code ?? "DIAGNOSTIC_ERROR";
     this.location = options.location;
     this.hint = options.hint;
+    this.errors = allErrors;
   }
 }
 

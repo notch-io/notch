@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { compileWorkflowDefinition } from "../compiler/index.ts";
+import {
+  compileWorkflowDefinition,
+  parseWorkflowDefinition,
+} from "../compiler/index.ts";
 import { NotchDiagnosticError } from "../diagnostics/index.ts";
 import type { IActionSchema } from "../types/index.ts";
 
@@ -29,7 +32,7 @@ const schemas: Record<string, IActionSchema> = {
     outputs: ["main"],
     params: {
       url: { type: "string", required: true },
-      method: { type: "enum", values: ["GET", "POST"], default: "GET" },
+      method: { type: "enum", options: ["GET", "POST"], default: "GET" },
     },
     runs: { main: "code/index.ts" },
   },
@@ -39,7 +42,7 @@ const schemas: Record<string, IActionSchema> = {
     inputs: ["main"],
     outputs: ["main"],
     params: {
-      operation: { type: "enum", values: ["read", "write"], default: "read" },
+      operation: { type: "enum", options: ["read", "write"], default: "read" },
       filePath: { type: "path", required: true },
     },
     runs: { main: "code/index.ts" },
@@ -47,10 +50,11 @@ const schemas: Record<string, IActionSchema> = {
 };
 
 describe("NotchDiagnosticError & Static Checks", () => {
-  it("suggests typo fixes for unknown params without error codes", () => {
+  it("suggests typo fixes for unknown params with diagnostic code", () => {
     try {
       compileWorkflowDefinition(
         {
+          notch: 1,
           name: "typo-flow",
           nodes: [
             { name: "Start", type: "manual" },
@@ -67,10 +71,10 @@ describe("NotchDiagnosticError & Static Checks", () => {
       expect(true).toBe(false);
     } catch (err) {
       expect(err).toBeInstanceOf(NotchDiagnosticError);
-      const msg = (err as Error).message;
-      expect(msg).not.toMatch(/E\d{3}/);
-      expect(msg).toContain("at nodes.Fetch.params.urll");
-      expect(msg).toContain('Did you mean "url"?');
+      const diag = err as NotchDiagnosticError;
+      expect(diag.code).toBe("WF_UNKNOWN_PARAM");
+      expect(diag.message).toContain("at nodes.Fetch.params.urll");
+      expect(diag.message).toContain('Did you mean "url"?');
     }
   });
 
@@ -78,6 +82,7 @@ describe("NotchDiagnosticError & Static Checks", () => {
     expect(() =>
       compileWorkflowDefinition(
         {
+          notch: 1,
           name: "bad-expr",
           nodes: [
             { name: "Start", type: "manual" },
@@ -94,10 +99,11 @@ describe("NotchDiagnosticError & Static Checks", () => {
     ).toThrow("Blocked property access");
   });
 
-  it("detects duplicate webhook paths and concurrent file write collisions", () => {
+  it("detects duplicate webhook paths and rejects N-21 unknown YAML keys while collecting all errors (T-101)", () => {
     expect(() =>
       compileWorkflowDefinition(
         {
+          notch: 1,
           name: "hook-collision",
           nodes: [
             { name: "H1", type: "webhook", params: { path: "/hooks/a" } },
@@ -109,30 +115,23 @@ describe("NotchDiagnosticError & Static Checks", () => {
       ),
     ).toThrow('Duplicate webhook route "/hooks/a"');
 
-    expect(() =>
-      compileWorkflowDefinition(
-        {
-          name: "file-collision",
-          nodes: [
-            { name: "Start", type: "manual" },
-            {
-              name: "W1",
-              type: "files",
-              params: { operation: "write", filePath: "/tmp/shared.json" },
-            },
-            {
-              name: "W2",
-              type: "files",
-              params: { operation: "write", filePath: "/tmp/shared.json" },
-            },
-          ],
-          connections: [
-            { from: "Start", to: "W1" },
-            { from: "Start", to: "W2" },
-          ],
-        },
-        (t) => schemas[t],
-      ),
-    ).toThrow('Concurrent write collision on "/tmp/shared.json"');
+    try {
+      parseWorkflowDefinition({
+        notch: 1,
+        name: "bad-keys",
+        conections: [],
+        nodes: [
+          { name: "Start", type: "manual", onerror: "stop", retry: "yes" },
+        ],
+        connections: [],
+      });
+      expect(true).toBe(false);
+    } catch (err) {
+      expect(err).toBeInstanceOf(NotchDiagnosticError);
+      const diag = err as NotchDiagnosticError;
+      expect(diag.errors.length).toBeGreaterThanOrEqual(3);
+      expect(diag.message).toContain("conections");
+      expect(diag.message).toContain('Did you mean "connections"?');
+    }
   });
 });

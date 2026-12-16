@@ -7,6 +7,7 @@
  * @module @notch/workflow/expressions
  */
 
+import { didYouMean, NotchDiagnosticError } from "../diagnostics/index.ts";
 import type {
   INodeExecutionData,
   JsonObject,
@@ -74,10 +75,65 @@ const blockedPropertyNames = new Set([
 ]);
 
 const maxExpressionLength = 8192;
+const maxAstDepth = 64;
+const maxResultStringLength = 1_000_000;
+const maxResultArrayLength = 100_000;
+
+const knownIdentifiers = new Set([
+  "$json",
+  "$item",
+  "$runId",
+  "$now",
+  "$env",
+  "$creds",
+  "$secrets",
+  "$",
+  "Math",
+  "JSON",
+  "Object",
+  "Date",
+  "Array",
+  "Number",
+  "String",
+  "Boolean",
+  "undefined",
+]);
+
+/** Opaque compiled expression AST handle cached on `ICompiledWorkflow`. */
+export type CompiledExpressionAst = AstNode;
 
 /**
- * Extracts all upstream node names referenced via `$('NodeName')` or `$("NodeName")`
- * inside a parameter value tree.
+ * Parses and validates a `={{ ... }}` expression into a reusable AST.
+ * Returns `undefined` if `template` is a plain literal string.
+ */
+export function compileExpression(
+  template: string,
+): CompiledExpressionAst | undefined {
+  const trimmed = template.trim();
+  if (!trimmed.startsWith("={{") || !trimmed.endsWith("}}")) {
+    return undefined;
+  }
+
+  const source = trimmed.slice(3, -2).trim();
+  if (source.length === 0) {
+    return { kind: "literal", value: "" };
+  }
+  if (source.length > maxExpressionLength) {
+    throw new NotchDiagnosticError({
+      code: "EXPR_TOO_LONG",
+      message: `Expression exceeds maximum length (${source.length} > ${maxExpressionLength})`,
+    });
+  }
+
+  const tokens = tokenize(source);
+  const ast = new ExpressionParser(tokens).parse();
+  assertSafeAst(ast, 1);
+  return ast;
+}
+
+/**
+ * Extracts all upstream node names referenced via `$('NodeName')` inside a parameter
+ * value tree using AST traversal (never regex).
  *
  * @param value - Parameter value (string, array, or object).
  * @returns Deduplicated array of referenced node names.
@@ -90,18 +146,9 @@ export function extractBackReferences(value: JsonValue): string[] {
 
 function collectBackRefs(value: JsonValue, refs: Set<string>): void {
   if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (!trimmed.startsWith("={{") || !trimmed.endsWith("}}")) {
-      return;
-    }
-    const expr = trimmed.slice(3, -2);
-    const pattern = /\$\(\s*(['"])([^'"]+)\1\s*\)/g;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(expr)) !== null) {
-      const nodeName = match[2];
-      if (nodeName) {
-        refs.add(nodeName);
-      }
+    const ast = compileExpression(value);
+    if (ast) {
+      walkAstBackRefs(ast, refs);
     }
     return;
   }
@@ -120,74 +167,202 @@ function collectBackRefs(value: JsonValue, refs: Set<string>): void {
   }
 }
 
-/**
- * Validates `={{ ... }}` expression syntax and checks for blocked property accesses
- * at compile time without executing the expression.
- *
- * @param template - Raw string parameter value.
- */
-export function validateExpressionSyntax(template: string): void {
-  const trimmed = template.trim();
-  if (!trimmed.startsWith("={{") || !trimmed.endsWith("}}")) {
-    return;
-  }
-
-  const source = trimmed.slice(3, -2).trim();
-  if (source.length === 0) {
-    return;
-  }
-  if (source.length > maxExpressionLength) {
-    throw new Error(
-      `Expression exceeds maximum length (${source.length} > ${maxExpressionLength})`,
-    );
-  }
-
-  const tokens = tokenize(source);
-  const ast = new ExpressionParser(tokens).parse();
-  assertSafeAst(ast);
-}
-
-function assertSafeAst(node: AstNode): void {
+function walkAstBackRefs(node: AstNode, refs: Set<string>): void {
   switch (node.kind) {
     case "literal":
     case "ident":
       return;
     case "array":
-      for (const el of node.elements) assertSafeAst(el);
+      for (const el of node.elements) walkAstBackRefs(el, refs);
+      return;
+    case "object":
+      for (const entry of node.entries) walkAstBackRefs(entry.value, refs);
+      return;
+    case "member":
+      walkAstBackRefs(node.object, refs);
+      return;
+    case "index":
+      walkAstBackRefs(node.object, refs);
+      walkAstBackRefs(node.index, refs);
+      return;
+    case "call":
+      if (
+        node.callee.kind === "ident" &&
+        node.callee.name === "$" &&
+        node.args.length === 1 &&
+        node.args[0]!.kind === "literal" &&
+        typeof node.args[0]!.value === "string"
+      ) {
+        refs.add(node.args[0]!.value);
+      }
+      walkAstBackRefs(node.callee, refs);
+      for (const arg of node.args) walkAstBackRefs(arg, refs);
+      return;
+    case "unary":
+      walkAstBackRefs(node.argument, refs);
+      return;
+    case "binary":
+      walkAstBackRefs(node.left, refs);
+      walkAstBackRefs(node.right, refs);
+      return;
+    case "ternary":
+      walkAstBackRefs(node.test, refs);
+      walkAstBackRefs(node.consequent, refs);
+      walkAstBackRefs(node.alternate, refs);
+      return;
+  }
+}
+
+/**
+ * Verifies that a `static: true` parameter expression does not reference runtime
+ * item data (`$json`, `$item`, or `$()`).
+ */
+export function assertStaticExpression(
+  template: string,
+  location: string,
+): void {
+  const ast = compileExpression(template);
+  if (!ast) return;
+  const check = (node: AstNode): void => {
+    switch (node.kind) {
+      case "literal":
+        return;
+      case "ident":
+        if (
+          node.name === "$json" ||
+          node.name === "$item" ||
+          node.name === "$"
+        ) {
+          throw new NotchDiagnosticError({
+            code: "EXPR_NON_STATIC",
+            message: `Static parameter cannot reference "${node.name}"`,
+            location,
+            hint: "Only $env, $secrets/$creds, and constant expressions are allowed on static parameters.",
+          });
+        }
+        return;
+      case "array":
+        for (const el of node.elements) check(el);
+        return;
+      case "object":
+        for (const entry of node.entries) check(entry.value);
+        return;
+      case "member":
+        check(node.object);
+        return;
+      case "index":
+        check(node.object);
+        check(node.index);
+        return;
+      case "call":
+        check(node.callee);
+        for (const arg of node.args) check(arg);
+        return;
+      case "unary":
+        check(node.argument);
+        return;
+      case "binary":
+        check(node.left);
+        check(node.right);
+        return;
+      case "ternary":
+        check(node.test);
+        check(node.consequent);
+        check(node.alternate);
+        return;
+    }
+  };
+  check(ast);
+}
+
+/**
+ * Validates `={{ ... }}` expression syntax and checks for blocked property accesses,
+ * unknown identifiers, loose equality, and depth limits at compile time.
+ *
+ * @param template - Raw string parameter value.
+ */
+export function validateExpressionSyntax(template: string): void {
+  compileExpression(template);
+}
+
+function assertSafeAst(node: AstNode, depth: number): void {
+  if (depth > maxAstDepth) {
+    throw new NotchDiagnosticError({
+      code: "EXPR_MAX_DEPTH",
+      message: `Expression nesting exceeds maximum depth (${maxAstDepth})`,
+    });
+  }
+  switch (node.kind) {
+    case "literal":
+      return;
+    case "ident":
+      if (!knownIdentifiers.has(node.name)) {
+        const suggestion = didYouMean(node.name, Array.from(knownIdentifiers));
+        throw new NotchDiagnosticError({
+          code: "EXPR_UNKNOWN_IDENT",
+          message: `Unknown identifier "${node.name}"`,
+          hint: suggestion
+            ? `Did you mean "${suggestion}"?`
+            : "Available identifiers: $json, $item, $env, $secrets, $runId, $now, $()",
+        });
+      }
+      return;
+    case "array":
+      for (const el of node.elements) assertSafeAst(el, depth + 1);
       return;
     case "object":
       for (const entry of node.entries) {
         if (blockedPropertyNames.has(entry.key)) {
           throw new Error(`Blocked property name "${entry.key}"`);
         }
-        assertSafeAst(entry.value);
+        assertSafeAst(entry.value, depth + 1);
       }
       return;
     case "member":
       if (blockedPropertyNames.has(node.property)) {
         throw new Error(`Blocked property access "${node.property}"`);
       }
-      assertSafeAst(node.object);
+      assertSafeAst(node.object, depth + 1);
       return;
     case "index":
-      assertSafeAst(node.object);
-      assertSafeAst(node.index);
+      assertSafeAst(node.object, depth + 1);
+      assertSafeAst(node.index, depth + 1);
       return;
     case "call":
-      assertSafeAst(node.callee);
-      for (const arg of node.args) assertSafeAst(arg);
+      if (node.callee.kind === "ident" && node.callee.name === "$") {
+        if (
+          node.args.length !== 1 ||
+          node.args[0]!.kind !== "literal" ||
+          typeof node.args[0]!.value !== "string"
+        ) {
+          throw new NotchDiagnosticError({
+            code: "EXPR_DYNAMIC_NODE_REF",
+            message: "$() requires a single string literal node name",
+            hint: "Use a literal node name such as $('Fetch').item.json.",
+          });
+        }
+      }
+      assertSafeAst(node.callee, depth + 1);
+      for (const arg of node.args) assertSafeAst(arg, depth + 1);
       return;
     case "unary":
-      assertSafeAst(node.argument);
+      assertSafeAst(node.argument, depth + 1);
       return;
     case "binary":
-      assertSafeAst(node.left);
-      assertSafeAst(node.right);
+      if (node.op === "==" || node.op === "!=") {
+        throw new NotchDiagnosticError({
+          code: "EXPR_LOOSE_EQUALITY",
+          message: `Loose equality operator "${node.op}" is not allowed`,
+          hint: `Use "${node.op}=" instead of "${node.op}".`,
+        });
+      }
+      assertSafeAst(node.left, depth + 1);
+      assertSafeAst(node.right, depth + 1);
       return;
     case "ternary":
-      assertSafeAst(node.test);
-      assertSafeAst(node.consequent);
-      assertSafeAst(node.alternate);
+      assertSafeAst(node.test, depth + 1);
+      assertSafeAst(node.consequent, depth + 1);
+      assertSafeAst(node.alternate, depth + 1);
       return;
   }
 }
@@ -197,30 +372,24 @@ function assertSafeAst(node: AstNode): void {
  *
  * @param template - Parameter value or `={{ ... }}` expression.
  * @param context - Item-scoped evaluation context.
+ * @param cache - Optional compiled AST cache from `ICompiledWorkflow`.
  * @returns Evaluated result.
  */
 export function evaluateExpression(
   template: string,
   context: IExpressionContext,
+  cache?: Map<string, unknown>,
 ): unknown {
-  const trimmed = template.trim();
-  if (!trimmed.startsWith("={{") || !trimmed.endsWith("}}")) {
-    return template;
+  let ast = cache?.get(template) as CompiledExpressionAst | undefined;
+  if (!ast) {
+    const compiled = compileExpression(template);
+    if (!compiled) {
+      return template;
+    }
+    ast = compiled;
+    cache?.set(template, ast);
   }
 
-  const source = trimmed.slice(3, -2).trim();
-  if (source.length === 0) {
-    return "";
-  }
-  if (source.length > maxExpressionLength) {
-    throw new Error(
-      `Expression exceeds maximum length (${source.length} > ${maxExpressionLength})`,
-    );
-  }
-
-  const tokens = tokenize(source);
-  const parser = new ExpressionParser(tokens);
-  const ast = parser.parse();
   const result = evaluateAst(ast, context);
   if (
     typeof result === "function" ||
@@ -229,6 +398,16 @@ export function evaluateExpression(
       (globalNamespaceTag.has(result) || nodeAccessorBrand.has(result)))
   ) {
     throw new Error("Expression cannot return a function or internal accessor");
+  }
+  if (typeof result === "string" && result.length > maxResultStringLength) {
+    throw new Error(
+      `Expression string result exceeds maximum length (${result.length} > ${maxResultStringLength})`,
+    );
+  }
+  if (Array.isArray(result) && result.length > maxResultArrayLength) {
+    throw new Error(
+      `Expression array result exceeds maximum length (${result.length} > ${maxResultArrayLength})`,
+    );
   }
   return result;
 }
@@ -817,6 +996,7 @@ function evaluateAst(node: AstNode, ctx: IExpressionContext): unknown {
       return node.value;
 
     case "ident":
+      if (node.name === "undefined") return undefined;
       return resolveIdentifier(node.name, ctx);
 
     case "array":
@@ -857,13 +1037,13 @@ function evaluateAst(node: AstNode, ctx: IExpressionContext): unknown {
     case "index": {
       const target = evaluateAst(node.object, ctx);
       const key = evaluateAst(node.index, ctx);
-      if (typeof key !== "string" && typeof key !== "number") {
+      if (
+        typeof key !== "string" &&
+        (typeof key !== "number" || !Number.isInteger(key))
+      ) {
         throw new Error(
-          `Index key must be a string or number, got ${typeof key}`,
+          `Index key must be a string or integer, got ${typeof key === "number" ? String(key) : typeof key}`,
         );
-      }
-      if (typeof key === "number" && !Number.isFinite(key)) {
-        throw new Error("Index key must be a finite number");
       }
       if (typeof key === "string" && blockedPropertyNames.has(key)) {
         throw new Error(`Blocked property access "${key}"`);

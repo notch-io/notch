@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   assertPathContainment,
+  generateActionJsonSchema,
+  generateWorkflowJsonSchema,
   loadAndValidateActionSchema,
+  parseYamlText,
+  resolveNodePorts,
   validateActionSchema,
   validateNodeParams,
 } from "../validation/index.ts";
@@ -46,13 +50,15 @@ describe("ActionValidator", () => {
     ).rejects.toThrow("must be absolute");
 
     const schema = validateActionSchema({
+      apiVersion: 1,
+      version: "1.0.0",
       name: "readFile",
       kind: "action",
       inputs: ["main"],
       outputs: ["main"],
       params: {
         filePath: { type: "path", required: true },
-        mode: { type: "enum", values: ["text", "binary"], default: "text" },
+        mode: { type: "enum", options: ["text", "binary"], default: "text" },
       },
       runs: { main: "code/index.ts" },
     });
@@ -70,5 +76,43 @@ describe("ActionValidator", () => {
       filePath: "/var/data/input.txt",
       mode: "text",
     });
+
+    // @workflow/ and @data/ prefixes are valid without .. escapes
+    expect(
+      validateNodeParams(schema, { filePath: "@data/input.txt" }, "Read")
+        .filePath,
+    ).toBe("@data/input.txt");
+    expect(() =>
+      validateNodeParams(schema, { filePath: "@data/../secret.txt" }, "Read"),
+    ).toThrow();
+  });
+
+  it("validates dynamic ports (T-104), duplicate YAML keys, and JSON Schema generation (T-101)", () => {
+    const switchSchema = validateActionSchema({
+      apiVersion: 1,
+      version: "1.0.0",
+      name: "switch",
+      kind: "action",
+      inputs: ["main"],
+      outputs: { fromParam: "cases", extra: ["fallback"] },
+      params: {
+        cases: { type: "string[]", required: true, static: true },
+      },
+      runs: { main: "code/index.ts" },
+    });
+
+    const resolved = resolveNodePorts(switchSchema.outputs, {
+      cases: ["c1", "c2", "c3", "c4", "c5"],
+    });
+    expect(resolved).toEqual(["c1", "c2", "c3", "c4", "c5", "fallback"]);
+
+    expect(() =>
+      parseYamlText("notch: 1\nname: a\nname: b\n", "dup.yaml"),
+    ).toThrow(/Duplicate YAML key "name"/);
+
+    const wfSchema = generateWorkflowJsonSchema();
+    const actSchema = generateActionJsonSchema();
+    expect(wfSchema.title).toBe("Notch Workflow v1");
+    expect(actSchema.title).toBe("Notch Action v1");
   });
 });

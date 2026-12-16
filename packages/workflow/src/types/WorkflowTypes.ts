@@ -98,25 +98,26 @@ export interface IExecuteData {
 }
 
 /**
- * Universal node kinds supported by Notch.
+ * Universal node kinds supported by Notch v1.
  */
-export type NodeKind = "action" | "router" | "webhook" | "trigger";
+export type NodeKind = "action" | "webhook" | "trigger";
 
 /**
  * Node failure handling policy.
  */
-export type NodeErrorBehavior =
-  "stopWorkflow" | "continueRegularOutput" | "continueErrorOutput";
+export type NodeErrorBehavior = "stop" | "continue" | "error";
 
 /**
  * Retry configuration for a node.
  */
 export interface IRetryConfig {
-  /** Whether retries are enabled on transient failures. */
-  retryOnFail: boolean;
   /** Maximum attempts including the initial try (clamped to 1..5). */
   maxTries?: number;
-  /** Base delay in milliseconds before exponential backoff (clamped to 0..10000). */
+  /** Base delay in milliseconds before exponential backoff (0..60000). */
+  delayMs?: number;
+  /** Legacy flag retained until Phase 2 execution rewrite. */
+  retryOnFail?: boolean;
+  /** Legacy delay retained until Phase 2 execution rewrite. */
   waitBetweenTries?: number;
 }
 
@@ -144,41 +145,51 @@ export interface IActionParamSchema {
   /** Default value if omitted in workflow YAML. */
   default?: JsonValue;
   /** Allowed values when `type === "enum"`. */
+  options?: string[];
+  /** Legacy alias for `options`. */
   values?: string[];
+  /** Minimum value (for `number`) or length (for `string`/`string[]`). */
+  min?: number;
+  /** Maximum value (for `number`) or length (for `string`/`string[]`). */
+  max?: number;
+  /** When true, parameter may only use `$env` / `$secrets` (no item expressions). */
+  static?: boolean;
+  /** When true, parameter value is masked by log/output redactors. */
+  secret?: boolean;
   /** Short human-readable description. */
   description?: string;
 }
 
 /**
- * Declarative webhook authentication rule in `action.yaml`.
+ * Dynamic port specification derived from a static `string[]` parameter.
  */
-export interface IWebhookAuthRule {
-  /** Authentication scheme. */
-  type: "none" | "header" | "bearer" | "hmac";
-  /** Header name for `header` or `hmac` verification. */
-  header?: string;
-  /** Environment variable or secret reference name. */
-  secretEnv?: string;
-  /** HMAC algorithm (e.g. `"sha256"`). */
-  algorithm?: "sha256" | "sha512";
+export interface IDynamicPortSpec {
+  /** Name of the static `string[]` parameter supplying port names. */
+  fromParam: string;
+  /** Additional static port names appended after the dynamic ones. */
+  extra?: string[];
 }
 
 /**
  * Declarative metadata contract parsed from a node's `action.yaml`.
  */
 export interface IActionSchema {
+  /** Schema version (`1` in Notch v1). */
+  apiVersion?: 1;
+  /** Node semantic version string (e.g. `"1.0.0"`). */
+  version?: string;
   /** Unique node type identifier (e.g. `"httpRequest"`, `"if"`). */
   name: string;
   /** Human-readable description of the node. */
   description?: string;
   /** Node execution category. */
   kind: NodeKind;
-  /** Input port names (defaults to `["main"]`). */
-  inputs: string[];
-  /** Minimum required inputs when merging (for multi-input nodes). */
-  requiredInputs?: number;
-  /** Output port names (e.g. `["main"]` or `["true", "false"]`). */
-  outputs: string[];
+  /** Input port names or dynamic port spec. */
+  inputs: string[] | IDynamicPortSpec;
+  /** Output port names or dynamic port spec. */
+  outputs: string[] | IDynamicPortSpec;
+  /** Optional declared engine capabilities. */
+  capabilities?: Array<"state" | "process" | "http" | "workflows">;
   /** Parameter definitions keyed by parameter name. */
   params: Record<string, IActionParamSchema>;
   /** Entrypoint configuration. */
@@ -186,8 +197,6 @@ export interface IActionSchema {
     /** Relative path from node root to the entrypoint (e.g. `"code/index.ts"`). */
     main: string;
   };
-  /** Optional incoming webhook auth contract. */
-  auth?: IWebhookAuthRule;
 }
 
 /**
@@ -200,10 +209,12 @@ export interface IWorkflowNodeDefinition {
   type: string;
   /** Node parameter values (may contain `={{ ... }}` expressions). */
   params?: JsonObject;
-  /** Explicit error handling mode (defaults to `"stopWorkflow"`). */
+  /** Explicit error handling mode (defaults to `"stop"`). */
   onError?: NodeErrorBehavior;
   /** Optional retry configuration. */
   retry?: IRetryConfig;
+  /** Optional per-node execution timeout in milliseconds. */
+  timeoutMs?: number;
   /** Emit an empty `{}` item if all outputs would otherwise be empty. */
   alwaysOutputData?: boolean;
   /** Disable execution and pass input through. */
@@ -220,28 +231,54 @@ export interface IWorkflowConnectionDefinition {
   fromOutput?: string | number;
   /** Downstream node name. */
   to: string;
-  /** Input port index on the downstream node (default `0`). */
-  toInput?: number;
+  /** Input port name or zero-based index on the downstream node (default `0`). */
+  toInput?: string | number;
 }
 
 /**
- * Raw workflow definition parsed from a workflow YAML file.
+ * Raw workflow definition parsed from a workflow YAML file (`notch: 1`).
  */
 export interface IWorkflowDefinition {
+  /** Workflow schema version (`1`). */
+  notch: 1;
   /** Workflow name. */
   name: string;
-  /** Absolute path to the plain-text execution `.log` file. */
+  /** Allow-listed environment variable names visible to `$env`. */
+  env?: string[];
+  /** Workflow execution timeout in milliseconds (default `3600000`). */
+  timeoutMs?: number;
+  /** Maximum concurrent runs of this workflow (default `1`). */
+  maxConcurrency?: number;
+  /** Optional error workflow path (`@workflow/...` or absolute). */
+  errorWorkflow?: string;
+  /** Explicit output node name when invoked as a sub-workflow with multiple leaves. */
+  output?: string;
+  /** Absolute or `@data/...` path to the execution log file. */
   log?: string;
   /** Maximum log file size in megabytes before rotation (default `25`). */
   logMaxMB?: number;
   /** Maximum inline binary size in bytes (default `10 * 1024 * 1024`). */
   maxBinaryBytes?: number;
-  /** Maximum total node executions per run to prevent infinite loops (default `1000`). */
-  maxNodeExecutions?: number;
+  /** Maximum total binary store size per run in bytes (default `256 * 1024 * 1024`). */
+  maxRunBinaryBytes?: number;
+  /** Maximum items emitted per output port (default `100000`). */
+  maxItemsPerPort?: number;
   /** Ordered list of nodes in the workflow. */
   nodes: IWorkflowNodeDefinition[];
   /** Directed connections between nodes. */
   connections: IWorkflowConnectionDefinition[];
+}
+
+/**
+ * Compile-time topological execution plan and release schedule for one entry node.
+ */
+export interface ICompiledEntryPlan {
+  /** Trigger or webhook entry node name. */
+  entryNode: string;
+  /** Deterministic depth-first topological execution order. */
+  order: string[];
+  /** Map from node name to the last index in `order` that reads its outputs. */
+  release: Record<string, number>;
 }
 
 /**
@@ -264,6 +301,10 @@ export interface ICompiledNode {
   definition: IWorkflowNodeDefinition;
   /** Validated `action.yaml` schema for this node's type. */
   schema: IActionSchema;
+  /** Resolved input port names (including dynamic ports). */
+  resolvedInputs?: string[];
+  /** Resolved output port names (including dynamic ports). */
+  resolvedOutputs?: string[];
   /** Number of connected input ports on this node. */
   inputCount: number;
   /** Outgoing edges grouped by output port index. */
@@ -282,18 +323,36 @@ export interface ICompiledWorkflow {
   name: string;
   /** Optional canonical absolute path to the source YAML file. */
   sourcePath?: string;
+  /** Allow-listed environment variable names visible to `$env`. */
+  env?: string[];
+  /** Workflow execution timeout in milliseconds. */
+  timeoutMs: number;
+  /** Maximum concurrent runs of this workflow. */
+  maxConcurrency: number;
+  /** Optional error workflow path. */
+  errorWorkflow?: string;
+  /** Explicit output node name for sub-workflow calls. */
+  output?: string;
   /** Optional absolute `.log` file path. */
   log?: string;
   /** Maximum log file size in megabytes before rotation. */
   logMaxMB: number;
   /** Maximum inline binary size in bytes. */
   maxBinaryBytes: number;
-  /** Maximum node executions per run. */
+  /** Maximum binary store bytes per run. */
+  maxRunBinaryBytes: number;
+  /** Maximum items per output port. */
+  maxItemsPerPort: number;
+  /** Maximum node executions per run (legacy; removed in Phase 2). */
   maxNodeExecutions: number;
   /** Map of node name to compiled node metadata. */
   nodes: Map<string, ICompiledNode>;
   /** Identified start/trigger node names. */
   startNodes: string[];
+  /** Compile-time topological order and release schedule per entry node. */
+  entryPlans: Map<string, ICompiledEntryPlan>;
+  /** Cached parsed expression ASTs keyed by expression template string. */
+  parsedExpressions: Map<string, unknown>;
 }
 
 /**

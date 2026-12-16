@@ -1,4 +1,7 @@
 export {
+  assertStaticExpression,
+  type CompiledExpressionAst,
+  compileExpression,
   evaluateExpression,
   extractBackReferences,
   validateExpressionSyntax,

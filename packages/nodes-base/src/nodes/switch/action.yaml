@@ -1,0 +1,21 @@
+name: switch
+description: Multi-branch router matching a value against up to 3 cases plus fallback.
+kind: router
+inputs:
+  - main
+outputs:
+  - case0
+  - case1
+  - case2
+  - fallback
+params:
+  value:
+    type: json
+    required: true
+    description: Value or expression to match against cases.
+  cases:
+    type: json
+    required: true
+    description: Array of up to 3 values to compare strictly against value.
+runs:
+  main: code/index.ts

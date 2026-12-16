@@ -1,0 +1,14 @@
+name: wait
+description: Pauses execution for durationMs while respecting AbortSignal cancellation.
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  durationMs:
+    type: number
+    required: true
+    description: Delay in milliseconds before passing items downstream.
+runs:
+  main: code/index.ts

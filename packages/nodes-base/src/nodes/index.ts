@@ -1,6 +1,15 @@
+export { default as aggregateNode } from "./aggregate/code/index.ts";
+export { default as codeNode } from "./code/code/index.ts";
+export { default as execNode } from "./exec/code/index.ts";
+export { default as htmlExtractNode } from "./htmlExtract/code/index.ts";
 export { default as httpRequestNode } from "./httpRequest/code/index.ts";
 export { default as ifNode } from "./if/code/index.ts";
 export { default as manualNode } from "./manual/code/index.ts";
+export { default as mergeNode } from "./merge/code/index.ts";
+export { default as rssFeedReadNode } from "./rssFeedRead/code/index.ts";
 export { default as scheduleNode } from "./schedule/code/index.ts";
 export { default as setNode } from "./set/code/index.ts";
+export { default as splitOutNode } from "./splitOut/code/index.ts";
+export { default as switchNode } from "./switch/code/index.ts";
+export { default as waitNode } from "./wait/code/index.ts";
 export { default as webhookNode } from "./webhook/code/index.ts";

@@ -1,0 +1,19 @@
+name: code
+description: Executes custom JavaScript in an isolated Bun subprocess with a hard timeout.
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  jsCode:
+    type: string
+    required: true
+    description: JavaScript body receiving `items` and returning items or JSON objects.
+  timeoutMs:
+    type: number
+    required: false
+    default: 5000
+    description: Hard subprocess timeout in milliseconds.
+runs:
+  main: code/index.ts

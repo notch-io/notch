@@ -1,0 +1,14 @@
+name: splitOut
+description: Splits an array property on each item into individual downstream items.
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  fieldToSplitOut:
+    type: string
+    required: true
+    description: Top-level JSON field containing an array to expand.
+runs:
+  main: code/index.ts

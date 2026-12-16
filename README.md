@@ -171,5 +171,5 @@ Want to contribute or build a new node? Read [CONTRIBUTING.md](CONTRIBUTING.md).
 ---
 
 <p align="center">
-  <sub>Licensed under <a href="LICENSE">Apache-2.0</a> · Copyright 2026 Nolan Stark</sub>
+  <sub>Licensed under <a href="LICENSE">Apache-2.0</a> · Copyright 2026 Notch Contributors</sub>
 </p>

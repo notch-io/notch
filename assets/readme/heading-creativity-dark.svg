@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 84" width="760" height="84" fill="none">
+  <defs>
+    <pattern id="dots-cr-dark" x="0" y="0" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1.2" fill="#2E2F2E" />
+    </pattern>
+  </defs>
+  <rect width="760" height="84" fill="url(#dots-cr-dark)" />
+  <text x="380" y="54" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="36" font-weight="700" letter-spacing="-0.025em" fill="#FAFAFA">
+    Your only limitation is <tspan fill="#F67C9D">your creativity</tspan>
+  </text>
+</svg>

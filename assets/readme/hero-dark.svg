@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" fill="none">
+  <defs>
+    <pattern id="dots-dark" x="0" y="0" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.5" fill="#2E2F2E" />
+    </pattern>
+  </defs>
+  <rect width="1200" height="320" rx="16" fill="#141514" />
+  <rect x="32" y="24" width="1136" height="272" rx="12" fill="url(#dots-dark)" />
+  <g transform="translate(470, 56)">
+    <circle cx="48" cy="48" r="34" stroke="#FAFAFA" stroke-width="14" fill="none" />
+    <circle cx="42" cy="58" r="10" fill="#F67C9D" />
+    <text x="104" y="65" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="58" font-weight="800" letter-spacing="-0.03em" fill="#FAFAFA">notch</text>
+  </g>
+  <text x="600" y="196" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="600" letter-spacing="-0.015em" fill="#FAFAFA">
+    Headless Bun workflow engine. <tspan fill="#F67C9D">Zero bloat.</tspan>
+  </text>
+  <text x="600" y="236" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="500" fill="#A0A0A0">
+    Git-native YAML · Zero-retention memory · Apache-2.0
+  </text>
+</svg>

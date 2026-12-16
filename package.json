@@ -1,0 +1,16 @@
+{
+  "name": "notch",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "fmt": "bun fmt",
+    "fmt:check": "bun fmt --check",
+    "check": "bun check",
+    "build": "bun run --workspaces --if-present build"
+  }
+}

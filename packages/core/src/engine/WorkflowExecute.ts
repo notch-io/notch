@@ -6,9 +6,12 @@
  * @module @notch/core/engine
  */
 
+import { realpath } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import {
   addPairedItemLineage,
   assignPairedItems,
+  compileWorkflowFromFile,
   type ICompiledNode,
   type ICompiledWorkflow,
   type IExecuteData,
@@ -16,6 +19,7 @@ import {
   type INodeExecutionError,
   type ISourceData,
   type JsonValue,
+  NotchDiagnosticError,
 } from "@notch/workflow";
 import { ExecuteContext, TriggerContext } from "../context/index.ts";
 import { ExecutionLogWriter } from "../logging/index.ts";
@@ -80,6 +84,10 @@ export interface IWorkflowExecuteOptions {
     headers?: Record<string, string>;
     body?: JsonValue;
   }) => void;
+  /** Active canonical workflow file paths on the call stack (recursion guard). */
+  workflowCallStack?: string[];
+  /** Maximum allowed sub-workflow nesting depth (default `10`). */
+  maxSubWorkflowDepth?: number;
 }
 
 interface StackEntry {
@@ -114,6 +122,28 @@ export class WorkflowExecute {
     const now = new Date().toISOString();
     const env = options.env ?? process.env;
     const creds = options.creds ?? {};
+    const maxDepth = Math.max(1, options.maxSubWorkflowDepth ?? 10);
+    const parentStack = options.workflowCallStack ?? [];
+    const currentStack = [...parentStack];
+
+    if (workflow.sourcePath) {
+      const realSource = await realpath(workflow.sourcePath);
+      if (currentStack.includes(realSource)) {
+        throw new NotchDiagnosticError({
+          message: `Sub-workflow recursion detected: ${[...currentStack, realSource].join(" -> ")}`,
+          location: realSource,
+          hint: "Break the cycle between sub-workflows so calls form a DAG.",
+        });
+      }
+      if (currentStack.length >= maxDepth) {
+        throw new NotchDiagnosticError({
+          message: `Exceeded maximum sub-workflow depth (${maxDepth})`,
+          location: realSource,
+          hint: "Reduce sub-workflow nesting depth or increase maxSubWorkflowDepth.",
+        });
+      }
+      currentStack.push(realSource);
+    }
 
     const controller = new AbortController();
     const timeoutId =
@@ -253,6 +283,52 @@ export class WorkflowExecute {
             nodeSources,
             hasExplicitInitialData: options.initialData !== undefined,
             onSendResponse: options.onSendResponse,
+            onExecuteSubWorkflow: async (
+              targetPath: string,
+              inputItems: INodeExecutionData[],
+            ) => {
+              if (!isAbsolute(targetPath)) {
+                throw new NotchDiagnosticError({
+                  message: `Sub-workflow path must be absolute: "${targetPath}"`,
+                  location: entry.node.definition.name,
+                  hint: "Provide an absolute path to the sub-workflow YAML file.",
+                });
+              }
+              const targetReal = await realpath(targetPath);
+              if (currentStack.includes(targetReal)) {
+                throw new NotchDiagnosticError({
+                  message: `Sub-workflow recursion detected: ${[...currentStack, targetReal].join(" -> ")}`,
+                  location: `${entry.node.definition.name} -> ${targetReal}`,
+                  hint: "Break the cycle between sub-workflows so calls form a DAG.",
+                });
+              }
+              if (currentStack.length >= maxDepth) {
+                throw new NotchDiagnosticError({
+                  message: `Exceeded maximum sub-workflow depth (${maxDepth})`,
+                  location: `${entry.node.definition.name} -> ${targetReal}`,
+                  hint: "Reduce sub-workflow nesting depth or increase maxSubWorkflowDepth.",
+                });
+              }
+              const subWorkflow = await compileWorkflowFromFile(
+                targetReal,
+                (t) => this.registry.getSchema(t),
+              );
+              const subResult = await this.run(subWorkflow, {
+                initialData: [inputItems],
+                env,
+                creds,
+                abortSignal: controller.signal,
+                workflowCallStack: currentStack,
+                maxSubWorkflowDepth: maxDepth,
+              });
+              if (!subResult.ok) {
+                throw new Error(
+                  subResult.error?.message ??
+                    `Sub-workflow "${subWorkflow.name}" failed`,
+                );
+              }
+              return subResult.data[0] ?? [];
+            },
           },
         );
 
@@ -370,6 +446,10 @@ export class WorkflowExecute {
             body?: JsonValue;
           }) => void)
         | undefined;
+      onExecuteSubWorkflow: (
+        workflowPath: string,
+        inputItems: INodeExecutionData[],
+      ) => Promise<INodeExecutionData[]>;
     },
   ): Promise<{
     outputs?: INodeExecutionData[][];
@@ -465,6 +545,7 @@ export class WorkflowExecute {
         ...(runtime.onSendResponse
           ? { onSendResponse: runtime.onSendResponse }
           : {}),
+        onExecuteSubWorkflow: runtime.onExecuteSubWorkflow,
       });
 
       try {

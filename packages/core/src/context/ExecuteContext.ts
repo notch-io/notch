@@ -45,6 +45,11 @@ export interface IExecuteContextOptions {
     headers?: Record<string, string>;
     body?: JsonValue;
   }) => void;
+  /** Optional callback to execute a child sub-workflow with recursion guards. */
+  onExecuteSubWorkflow?: (
+    workflowPath: string,
+    inputItems: INodeExecutionData[],
+  ) => Promise<INodeExecutionData[]>;
 }
 
 /**
@@ -165,6 +170,19 @@ export class ExecuteContext implements IExecuteFunctions {
     body?: JsonValue;
   }): void {
     this.options.onSendResponse?.(response);
+  }
+
+  /** @inheritdoc */
+  async executeSubWorkflow(
+    workflowPath: string,
+    inputItems: INodeExecutionData[] = this.getInputData(0),
+  ): Promise<INodeExecutionData[]> {
+    if (!this.options.onExecuteSubWorkflow) {
+      throw new Error(
+        "Sub-workflow execution is not supported in this context",
+      );
+    }
+    return this.options.onExecuteSubWorkflow(workflowPath, inputItems);
   }
 
   /**

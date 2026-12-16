@@ -6,6 +6,7 @@
  * @module @notch/workflow/compiler
  */
 
+import { realpath } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { didYouMean, NotchDiagnosticError } from "../diagnostics/index.ts";
 import {
@@ -49,7 +50,9 @@ export async function compileWorkflowFromFile(
 ): Promise<ICompiledWorkflow> {
   const raw = await parseYamlFile(workflowPath);
   const definition = parseWorkflowDefinition(raw, workflowPath);
-  return compileWorkflowDefinition(definition, resolveSchema);
+  const compiled = compileWorkflowDefinition(definition, resolveSchema);
+  compiled.sourcePath = await realpath(workflowPath);
+  return compiled;
 }
 
 /**

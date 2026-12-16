@@ -280,6 +280,8 @@ export interface ICompiledNode {
 export interface ICompiledWorkflow {
   /** Workflow name. */
   name: string;
+  /** Optional canonical absolute path to the source YAML file. */
+  sourcePath?: string;
   /** Optional absolute `.log` file path. */
   log?: string;
   /** Maximum log file size in megabytes before rotation. */
@@ -331,6 +333,11 @@ export interface IExecuteFunctions {
     headers?: Record<string, string>;
     body?: JsonValue;
   }): void;
+  /** Compiles and executes a sub-workflow file with recursion-depth and cycle protection. */
+  executeSubWorkflow(
+    workflowPath: string,
+    inputItems?: INodeExecutionData[],
+  ): Promise<INodeExecutionData[]>;
 }
 
 /**

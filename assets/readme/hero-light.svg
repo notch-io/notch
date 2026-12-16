@@ -4,7 +4,6 @@
       <circle cx="12" cy="12" r="1.5" fill="#D8D8D8" />
     </pattern>
   </defs>
-  <rect width="1200" height="320" rx="16" fill="#FAFAFA" />
   <rect x="32" y="24" width="1136" height="272" rx="12" fill="url(#dots-light)" />
   <g transform="translate(470, 56)">
     <circle cx="48" cy="48" r="34" stroke="#1E1F1E" stroke-width="14" fill="none" />

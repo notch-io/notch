@@ -325,6 +325,12 @@ export interface IExecuteFunctions {
   getRunId(): string;
   /** Returns the current node's name. */
   getNodeName(): string;
+  /** Sends an HTTP response back to a waiting webhook caller (if any). */
+  sendResponse(response: {
+    status?: number;
+    headers?: Record<string, string>;
+    body?: JsonValue;
+  }): void;
 }
 
 /**

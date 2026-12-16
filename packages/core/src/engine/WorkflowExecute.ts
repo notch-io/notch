@@ -74,6 +74,12 @@ export interface IWorkflowExecuteOptions {
   ) => void;
   /** Called when the workflow stops due to an unhandled node error. */
   onWorkflowError?: (result: IWorkflowRunResult) => Promise<void> | void;
+  /** Called when a node (such as `respondToWebhook`) sends an HTTP response. */
+  onSendResponse?: (response: {
+    status?: number;
+    headers?: Record<string, string>;
+    body?: JsonValue;
+  }) => void;
 }
 
 interface StackEntry {
@@ -246,6 +252,7 @@ export class WorkflowExecute {
             nodeOutputs,
             nodeSources,
             hasExplicitInitialData: options.initialData !== undefined,
+            onSendResponse: options.onSendResponse,
           },
         );
 
@@ -356,6 +363,13 @@ export class WorkflowExecute {
       nodeOutputs: Map<string, INodeExecutionData[]>;
       nodeSources: Map<string, (ISourceData | null)[]>;
       hasExplicitInitialData: boolean;
+      onSendResponse:
+        | ((response: {
+            status?: number;
+            headers?: Record<string, string>;
+            body?: JsonValue;
+          }) => void)
+        | undefined;
     },
   ): Promise<{
     outputs?: INodeExecutionData[][];
@@ -448,6 +462,9 @@ export class WorkflowExecute {
         creds: runtime.creds,
         getNodeOutput: (name) => runtime.nodeOutputs.get(name),
         getNodeSource: (name) => runtime.nodeSources.get(name),
+        ...(runtime.onSendResponse
+          ? { onSendResponse: runtime.onSendResponse }
+          : {}),
       });
 
       try {

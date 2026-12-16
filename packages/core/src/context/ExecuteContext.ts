@@ -39,6 +39,12 @@ export interface IExecuteContextOptions {
   getNodeOutput: (nodeName: string) => INodeExecutionData[] | undefined;
   /** Lookup for upstream source metadata used by `pairedItem` resolution. */
   getNodeSource: (nodeName: string) => (ISourceData | null)[] | undefined;
+  /** Optional callback to send an HTTP response to a waiting webhook caller. */
+  onSendResponse?: (response: {
+    status?: number;
+    headers?: Record<string, string>;
+    body?: JsonValue;
+  }) => void;
 }
 
 /**
@@ -150,6 +156,15 @@ export class ExecuteContext implements IExecuteFunctions {
   /** @inheritdoc */
   getNodeName(): string {
     return this.options.node.definition.name;
+  }
+
+  /** @inheritdoc */
+  sendResponse(response: {
+    status?: number;
+    headers?: Record<string, string>;
+    body?: JsonValue;
+  }): void {
+    this.options.onSendResponse?.(response);
   }
 
   /**

@@ -266,6 +266,46 @@ export class DaemonServer {
     });
 
     const hookResult = await registered.implementation.webhook.call(ctx);
+    const responseMode = String(
+      route.node.definition.params?.responseMode ?? "immediate",
+    );
+
+    if (
+      responseMode === "responseNode" &&
+      hookResult.workflowData &&
+      hookResult.workflowData.length > 0
+    ) {
+      let deferredResponse:
+        | {
+            status?: number;
+            headers?: Record<string, string>;
+            body?: JsonValue;
+          }
+        | undefined;
+
+      await this.queue.enqueue(() =>
+        this.engine.run(route.workflow, {
+          startNode: route.node.definition.name,
+          initialData: hookResult.workflowData!,
+          creds: this.creds,
+          onSendResponse: (res) => {
+            deferredResponse = res;
+          },
+        }),
+      );
+
+      const status =
+        deferredResponse?.status ?? hookResult.webhookResponse?.status ?? 200;
+      const resBody = deferredResponse?.body ??
+        hookResult.webhookResponse?.body ?? { ok: true };
+      const resHeaders =
+        deferredResponse?.headers ?? hookResult.webhookResponse?.headers;
+      return Response.json(resBody, {
+        status,
+        ...(resHeaders ? { headers: resHeaders } : {}),
+      });
+    }
+
     if (hookResult.workflowData && hookResult.workflowData.length > 0) {
       void this.queue
         .enqueue(() =>

@@ -104,17 +104,18 @@ async function handleRun(
   const targetNode = nodeFlagIdx !== -1 ? args[nodeFlagIdx + 1] : undefined;
 
   const registry = await createLoadedRegistry(store);
+  const creds = await store.loadSecrets();
   const compiled = await compileWorkflowFromFile(workflowPath, (type) =>
     registry.getSchema(type),
   );
 
   const engine = new WorkflowExecute(registry);
-  const result = await engine.run(
-    compiled,
-    targetNode !== undefined
+  const result = await engine.run(compiled, {
+    creds,
+    ...(targetNode !== undefined
       ? { startNode: targetNode, destinationNode: targetNode }
-      : {},
-  );
+      : {}),
+  });
 
   if (!result.ok) {
     io.stderr(

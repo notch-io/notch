@@ -126,4 +126,40 @@ connections: []
       await daemon.stop();
     }
   });
+
+  it("loads secrets.yaml into $secrets/$creds and redacts secret values in logs", async () => {
+    const store = new RegistryStore(notchHome);
+    await Bun.write(
+      store.secretsPath,
+      `github:
+  token: ghp_supersecretvalue999
+`,
+    );
+
+    const secretFlowPath = join(tempRoot, "secret-flow.yaml");
+    const secretLogPath = join(tempRoot, "secret-flow.log");
+    await Bun.write(
+      secretFlowPath,
+      `name: secret-flow
+log: ${secretLogPath}
+nodes:
+  - name: Start
+    type: manual
+  - name: CheckSecret
+    type: if
+    params:
+      condition: "={{ $secrets.github.token === 'ghp_supersecretvalue999' && $creds.github.token === 'ghp_supersecretvalue999' }}"
+connections:
+  - from: Start
+    to: CheckSecret
+`,
+    );
+
+    const ioRes = createTestIo();
+    expect(await runCli(["run", secretFlowPath], ioRes.io, store)).toBe(0);
+
+    const logText = await Bun.file(secretLogPath).text();
+    expect(logText).toContain("[CheckSecret]");
+    expect(logText).not.toContain("ghp_supersecretvalue999");
+  });
 });

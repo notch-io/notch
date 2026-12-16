@@ -133,7 +133,7 @@ export class WorkflowExecute {
     const logWriter =
       options.logWriter ??
       (workflow.log
-        ? new ExecutionLogWriter(workflow.log, workflow.logMaxMB, env)
+        ? new ExecutionLogWriter(workflow.log, workflow.logMaxMB, env, creds)
         : undefined);
 
     const stack: StackEntry[] = [];

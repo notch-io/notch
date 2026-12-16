@@ -7,6 +7,7 @@
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { isPlainObject, type JsonValue, parseYamlFile } from "@notch/workflow";
 
 /** Single registered workflow entry in `registry.json`. */
 export interface IRegisteredWorkflowEntry {
@@ -45,12 +46,29 @@ export function getNotchHome(): string {
 export class RegistryStore {
   readonly homeDir: string;
   readonly registryPath: string;
+  readonly secretsPath: string;
   readonly tokenPath: string;
 
   constructor(homeDir: string = getNotchHome()) {
     this.homeDir = homeDir;
     this.registryPath = join(homeDir, "registry.json");
+    this.secretsPath = join(homeDir, "secrets.yaml");
     this.tokenPath = join(homeDir, "daemon.token");
+  }
+
+  /**
+   * Loads `~/.notch/secrets.yaml` if present, returning `{}` otherwise.
+   */
+  async loadSecrets(): Promise<Record<string, JsonValue>> {
+    const file = Bun.file(this.secretsPath);
+    if (!(await file.exists())) {
+      return {};
+    }
+    const parsed = await parseYamlFile(this.secretsPath);
+    if (!isPlainObject(parsed)) {
+      throw new Error(`${this.secretsPath}: root must be a YAML mapping`);
+    }
+    return parsed as Record<string, JsonValue>;
   }
 
   /**

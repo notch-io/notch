@@ -50,6 +50,7 @@ export class DaemonServer {
   private readonly engine: WorkflowExecute;
   private readonly workflows = new Map<string, ICompiledWorkflow>();
   private readonly webhookRoutes = new Map<string, WebhookRoute>();
+  private creds: Record<string, JsonValue> = {};
   private readonly activeTriggers: Array<{
     close?: () => Promise<void> | void;
     controller: AbortController;
@@ -110,6 +111,7 @@ export class DaemonServer {
     this.webhookRoutes.clear();
 
     await loadBaseNodes(this.registry);
+    this.creds = await this.store.loadSecrets();
     const data = await this.store.load();
 
     for (const nodePath of data.nodePaths) {
@@ -162,6 +164,7 @@ export class DaemonServer {
                 this.engine.run(workflow, {
                   startNode: compiledNode.definition.name,
                   initialData: data,
+                  creds: this.creds,
                 }),
               )
               .catch((err) => {
@@ -269,6 +272,7 @@ export class DaemonServer {
           this.engine.run(route.workflow, {
             startNode: route.node.definition.name,
             initialData: hookResult.workflowData!,
+            creds: this.creds,
           }),
         )
         .catch((err) => {

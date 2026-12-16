@@ -675,6 +675,7 @@ function resolveIdentifier(name: string, ctx: IExpressionContext): unknown {
     case "$env":
       return ctx.env;
     case "$creds":
+    case "$secrets":
       return ctx.creds;
     case "$":
       return (nodeName: unknown) => createNodeAccessor(String(nodeName), ctx);

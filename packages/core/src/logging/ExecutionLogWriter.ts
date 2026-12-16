@@ -88,25 +88,29 @@ export function redactLogValue(
  * secret redaction and size-based rotation.
  */
 export class ExecutionLogWriter {
-  private readonly envSecrets: string[];
+  private readonly secretValues: string[];
   private writeChain: Promise<void> = Promise.resolve();
 
   /**
    * @param logPath - Absolute path to the `.log` file.
    * @param logMaxMB - Maximum file size in megabytes before rotating to `.log.1`.
    * @param env - Environment map used for secret value redaction.
+   * @param secrets - Optional `secrets.yaml` map whose leaf strings are also redacted.
    */
   constructor(
     private readonly logPath: string,
     private readonly logMaxMB: number = 25,
     env: Record<string, string | undefined> = process.env,
+    secrets: Record<string, unknown> = {},
   ) {
     if (!isAbsolute(logPath)) {
       throw new Error(`Log path must be absolute: "${logPath}"`);
     }
-    this.envSecrets = Object.values(env).filter(
+    const envList = Object.values(env).filter(
       (v): v is string => typeof v === "string" && v.length >= 4,
     );
+    const secretList = collectSecretStrings(secrets);
+    this.secretValues = [...new Set([...envList, ...secretList])];
   }
 
   /**
@@ -119,7 +123,7 @@ export class ExecutionLogWriter {
     const detailText =
       step.detail !== undefined
         ? ` detail=${JSON.stringify(
-            redactLogValue(step.detail as JsonValue, this.envSecrets),
+            redactLogValue(step.detail as JsonValue, this.secretValues),
           )}`
         : "";
 
@@ -149,4 +153,25 @@ export class ExecutionLogWriter {
       // File does not exist yet
     }
   }
+}
+
+function collectSecretStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") {
+    if (value.length >= 4) {
+      out.push(value);
+    }
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectSecretStrings(item, out);
+    }
+    return out;
+  }
+  if (typeof value === "object" && value !== null) {
+    for (const entry of Object.values(value)) {
+      collectSecretStrings(entry, out);
+    }
+  }
+  return out;
 }

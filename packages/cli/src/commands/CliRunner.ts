@@ -9,6 +9,7 @@ import { isAbsolute } from "node:path";
 import { NodeRegistry, WorkflowExecute } from "@notch/core";
 import { loadBaseNodes } from "@notch/nodes-base";
 import { compileWorkflowFromFile } from "@notch/workflow";
+import cliPkg from "../../package.json";
 import { DaemonServer } from "../daemon/index.ts";
 import { RegistryStore } from "../registry/index.ts";
 
@@ -48,6 +49,11 @@ export async function runCli(
     return 0;
   }
 
+  if (command === "--version" || command === "-v" || command === "version") {
+    io.stdout(`notch ${cliPkg.version}`);
+    return 0;
+  }
+
   try {
     switch (command) {
       case "run":
@@ -58,6 +64,8 @@ export async function runCli(
         return await handleRemove(args.slice(1), io, store);
       case "serve":
         return await handleServe(args.slice(1), io, store);
+      case "workflow":
+        return await handleWorkflow(args.slice(1), io, store);
       case "logs":
         return await handleLogs(args.slice(1), io, store);
       case "nodes":
@@ -329,6 +337,106 @@ async function handleNodes(
   return 0;
 }
 
+interface IDaemonWorkflowSummary {
+  name: string;
+  nodeCount: number;
+  triggers: string[];
+  webhooks: string[];
+  log?: string;
+}
+
+interface IDaemonStatusPayload {
+  ok: boolean;
+  workflows: IDaemonWorkflowSummary[];
+  webhooks: string[];
+  queue: { active: number; queued: number; draining: boolean };
+}
+
+async function handleWorkflow(
+  args: readonly string[],
+  io: ICliIo,
+  store: RegistryStore,
+): Promise<number> {
+  const sub = args[0] ?? "status";
+  const tokenFile = Bun.file(store.tokenPath);
+  if (!(await tokenFile.exists())) {
+    io.stderr("Notch daemon is not running. Start it with: notch serve");
+    return 1;
+  }
+
+  let info: { port?: number; token?: string };
+  try {
+    info = (await tokenFile.json()) as { port?: number; token?: string };
+  } catch {
+    io.stderr("Notch daemon is not running. Start it with: notch serve");
+    return 1;
+  }
+
+  if (!info.port || !info.token) {
+    io.stderr("Notch daemon is not running. Start it with: notch serve");
+    return 1;
+  }
+
+  let payload: IDaemonStatusPayload;
+  try {
+    const res = await fetch(`http://127.0.0.1:${info.port}/_notch/status`, {
+      headers: { authorization: `Bearer ${info.token}` },
+      signal: AbortSignal.timeout(1500),
+    });
+    if (!res.ok) {
+      io.stderr(`Daemon status request failed (HTTP ${res.status})`);
+      return 1;
+    }
+    payload = (await res.json()) as IDaemonStatusPayload;
+  } catch {
+    io.stderr("Notch daemon is not running. Start it with: notch serve");
+    return 1;
+  }
+
+  if (sub === "info") {
+    const targetName = args[1];
+    if (!targetName) {
+      io.stderr("Usage: notch workflow info <workflow-name>");
+      return 1;
+    }
+    const wf = payload.workflows.find((w) => w.name === targetName);
+    if (!wf) {
+      io.stderr(`Workflow "${targetName}" is not loaded on the daemon`);
+      return 1;
+    }
+    io.stdout(`${wf.name} (${wf.nodeCount} node(s))`);
+    if (wf.triggers.length > 0) {
+      io.stdout(`  triggers: ${wf.triggers.join(", ")}`);
+    }
+    if (wf.webhooks.length > 0) {
+      io.stdout(`  webhooks: ${wf.webhooks.join(", ")}`);
+    }
+    if (wf.log) {
+      io.stdout(`  log: ${wf.log}`);
+    }
+    return 0;
+  }
+
+  io.stdout(
+    `Daemon: http://127.0.0.1:${info.port} (active runs: ${payload.queue.active}, queued: ${payload.queue.queued})`,
+  );
+  if (payload.workflows.length === 0) {
+    io.stdout("No workflows loaded on daemon.");
+    return 0;
+  }
+
+  for (const wf of payload.workflows) {
+    const endpoints = [
+      ...wf.triggers,
+      ...wf.webhooks.map((w) => `webhook ${w}`),
+    ].join(", ");
+    io.stdout(
+      `  ${wf.name.padEnd(22)} ${wf.nodeCount} node(s)${endpoints ? ` [${endpoints}]` : ""}`,
+    );
+  }
+  return 0;
+}
+
 async function notifyDaemonReload(store: RegistryStore): Promise<boolean> {
   try {
     const tokenFile = Bun.file(store.tokenPath);
@@ -360,8 +468,10 @@ function printHelp(io: ICliIo): void {
       "  notch add <abs-workflow.yaml>                   Add workflow to registry",
       "  notch remove <name-or-abs-path>                 Remove workflow from registry",
       "  notch serve [--port <n>] [--concurrency <n>]    Run background daemon on 127.0.0.1",
+      "  notch workflow [status | info <name>]           Inspect workflows running on daemon",
       "  notch logs <name-or-abs-log-path> [--lines <n>] View workflow execution logs",
       "  notch nodes [list | info <type> | add <abs-dir>] Manage nodes",
+      "  notch --version                                 Print CLI version",
     ].join("\n"),
   );
 }

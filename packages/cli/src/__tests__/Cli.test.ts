@@ -122,9 +122,30 @@ connections: []
         body: JSON.stringify({ ping: true }),
       });
       expect(ok.status).toBe(200);
+
+      const wfIo = createTestIo();
+      expect(await runCli(["workflow"], wfIo.io, store)).toBe(0);
+      expect(wfIo.stdoutLines.join("\n")).toContain("hook-flow");
+      expect(wfIo.stdoutLines.join("\n")).toContain("webhook /hooks/ping");
+
+      const wfInfoIo = createTestIo();
+      expect(
+        await runCli(["workflow", "info", "hook-flow"], wfInfoIo.io, store),
+      ).toBe(0);
+      expect(wfInfoIo.stdoutLines.join("\n")).toContain(
+        "webhooks: /hooks/ping",
+      );
     } finally {
       await daemon.stop();
     }
+
+    const verIo = createTestIo();
+    expect(await runCli(["--version"], verIo.io, store)).toBe(0);
+    expect(verIo.stdoutLines[0]).toMatch(/^notch \d+\.\d+\.\d+/);
+
+    const offlineIo = createTestIo();
+    expect(await runCli(["workflow"], offlineIo.io, store)).toBe(1);
+    expect(offlineIo.stderrLines[0]).toContain("daemon is not running");
   });
 
   it("loads secrets.yaml into $secrets/$creds and redacts secret values in logs", async () => {

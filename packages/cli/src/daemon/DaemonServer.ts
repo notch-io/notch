@@ -222,9 +222,28 @@ export class DaemonServer {
         );
       }
       if (url.pathname === "/_notch/status") {
+        const workflows = [...this.workflows.values()].map((wf) => {
+          const triggers: string[] = [];
+          const webhooks: string[] = [];
+          for (const n of wf.nodes.values()) {
+            if (n.schema.kind === "trigger") {
+              triggers.push(`${n.definition.name} (${n.definition.type})`);
+            } else if (n.schema.kind === "webhook") {
+              const p = String(n.definition.params?.path ?? `/${wf.name}`);
+              webhooks.push(p.startsWith("/") ? p : `/${p}`);
+            }
+          }
+          return {
+            name: wf.name,
+            nodeCount: wf.nodes.size,
+            triggers,
+            webhooks,
+            ...(wf.log ? { log: wf.log } : {}),
+          };
+        });
         return Response.json({
           ok: true,
-          workflows: [...this.workflows.keys()],
+          workflows,
           webhooks: [...this.webhookRoutes.keys()],
           queue: this.queue.getStats(),
         });

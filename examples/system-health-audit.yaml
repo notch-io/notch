@@ -1,0 +1,182 @@
+# Complex Multi-Node Notch Pipeline: System Health Audit -> Discord & Snapshot
+#
+# A non-news 13-node automation demonstrating:
+#   - Parallel OS telemetry via `exec` (`df -P /` + `free -m`)
+#   - Multi-input `merge` -> `aggregate` -> isolated `code` metrics parser
+#   - SHA-256 report fingerprinting (`crypto`)
+#   - Multi-branch `switch` routing (`warning` vs `healthy`) -> `set` -> `merge`
+#   - Discord webhook delivery via `$secrets.discord.test` (`httpRequest`)
+#   - Dead-letter error routing (`onError: continueErrorOutput`) & local `files` archive
+#
+# Run:
+#   bun run packages/cli/src/index.ts run /home/nolan/works/notch/examples/system-health-audit.yaml
+#   bun run packages/cli/src/index.ts logs system-health-audit
+
+name: system-health-audit
+log: /tmp/notch-health-audit.log
+logMaxMB: 10
+
+nodes:
+  - name: Start
+    type: manual
+    params:
+      payload:
+        host: local-workstation
+
+  # Parallel probe 1: Root disk usage
+  - name: CheckDisk
+    type: exec
+    params:
+      command: df
+      args: ["-P", "/"]
+      timeoutMs: 5000
+
+  # Parallel probe 2: Memory usage in MB
+  - name: CheckMemory
+    type: exec
+    params:
+      command: free
+      args: ["-m"]
+      timeoutMs: 5000
+
+  # Merge both command outputs
+  - name: CombineProbes
+    type: merge
+    params:
+      mode: append
+
+  # Collect probe outputs into a single item
+  - name: CollectProbes
+    type: aggregate
+    params:
+      destinationFieldName: probes
+
+  # Parse disk & memory metrics inside an isolated Bun subprocess
+  - name: EvaluateHealth
+    type: code
+    params:
+      timeoutMs: 3000
+      jsCode: |
+        const probes = items[0]?.json?.probes ?? [];
+        const diskOut = probes[0]?.stdout ?? "";
+        const memOut = probes[1]?.stdout ?? "";
+        const diskLine = diskOut.trim().split("\n")[1] ?? "";
+        const diskParts = diskLine.trim().split(/\s+/);
+        const diskPct = parseInt((diskParts[4] ?? "0%").replace("%", ""), 10) || 0;
+        const memLine = memOut.trim().split("\n").find((l) => l.startsWith("Mem:")) ?? "";
+        const memParts = memLine.trim().split(/\s+/);
+        const memTotalMB = parseInt(memParts[1] ?? "0", 10) || 0;
+        const memUsedMB = parseInt(memParts[2] ?? "0", 10) || 0;
+        const status = diskPct >= 85 ? "warning" : "healthy";
+        return [{ status, diskPct, memUsedMB, memTotalMB, checkedAt: new Date().toISOString() }];
+
+  # Compute SHA-256 fingerprint of the audit snapshot
+  - name: FingerprintReport
+    type: crypto
+    params:
+      action: hash
+      algorithm: sha256
+      value: "={{ JSON.stringify($json) }}"
+      destinationField: reportId
+
+  # Route by health status
+  - name: RouteByStatus
+    type: switch
+    params:
+      value: "={{ $json.status }}"
+      cases: ["warning", "healthy"]
+
+  # Format warning alert
+  - name: FormatWarning
+    type: set
+    params:
+      keepOnlySet: true
+      values:
+        status: "={{ $json.status }}"
+        reportId: "={{ $json.reportId }}"
+        content: "={{ '[WARN] Disk at ' + $json.diskPct + '% | RAM ' + $json.memUsedMB + '/' + $json.memTotalMB + ' MB | id=' + $json.reportId.slice(0, 8) }}"
+
+  # Format healthy summary
+  - name: FormatHealthy
+    type: set
+    params:
+      keepOnlySet: true
+      values:
+        status: "={{ $json.status }}"
+        reportId: "={{ $json.reportId }}"
+        content: "={{ '[OK] System healthy — Disk ' + $json.diskPct + '% | RAM ' + $json.memUsedMB + '/' + $json.memTotalMB + ' MB | id=' + $json.reportId.slice(0, 8) }}"
+
+  # Rejoin branches before posting
+  - name: JoinFormatted
+    type: merge
+    params:
+      mode: append
+
+  # Post final report to Discord
+  - name: PostToDiscord
+    type: httpRequest
+    params:
+      url: "={{ $secrets.discord.test }}"
+      method: POST
+      body: "={{ { content: $json.content } }}"
+    retry:
+      retryOnFail: true
+      maxTries: 3
+      waitBetweenTries: 1000
+    onError: continueErrorOutput
+
+  # Archive successful snapshot locally
+  - name: SaveSnapshot
+    type: files
+    params:
+      operation: write
+      filePath: /tmp/notch-health-snapshot.json
+      data: "={{ $json }}"
+
+  # Dead-letter file if Discord delivery fails
+  - name: SaveError
+    type: files
+    params:
+      operation: write
+      filePath: /tmp/notch-health-error.json
+      data: "={{ $json }}"
+
+connections:
+  - from: Start
+    to: CheckDisk
+  - from: Start
+    to: CheckMemory
+  - from: CheckDisk
+    to: CombineProbes
+    toInput: 0
+  - from: CheckMemory
+    to: CombineProbes
+    toInput: 1
+  - from: CombineProbes
+    to: CollectProbes
+  - from: CollectProbes
+    to: EvaluateHealth
+  - from: EvaluateHealth
+    to: FingerprintReport
+  - from: FingerprintReport
+    to: RouteByStatus
+  - from: RouteByStatus
+    fromOutput: case0
+    to: FormatWarning
+  - from: RouteByStatus
+    fromOutput: case1
+    to: FormatHealthy
+  - from: FormatWarning
+    to: JoinFormatted
+    toInput: 0
+  - from: FormatHealthy
+    to: JoinFormatted
+    toInput: 1
+  - from: JoinFormatted
+    to: PostToDiscord
+  - from: PostToDiscord
+    fromOutput: 0
+    to: SaveSnapshot
+  - from: PostToDiscord
+    fromOutput: 1
+    to: SaveError

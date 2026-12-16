@@ -188,7 +188,9 @@ notch logs news-to-discord
 ```
 
 <details>
-<summary>Or run from source with Bun</summary>
+<summary>Or run from source with Bun (development only)</summary>
+
+> Running from source via `bun run` autoloads local `.env` and `bunfig.toml` files; use compiled release binaries for production.
 
 ```bash
 git clone https://github.com/notch-io/notch.git && cd notch

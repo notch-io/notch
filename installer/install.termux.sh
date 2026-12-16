@@ -77,7 +77,7 @@ bun install --frozen-lockfile
 
 echo "Compiling notch binary..."
 mkdir -p "$BIN_DIR"
-bun build packages/cli/src/index.ts --compile --outfile "$BIN_DIR/notch"
+bun build packages/cli/src/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile "$BIN_DIR/notch"
 chmod +x "$BIN_DIR/notch"
 
 echo "Installed notch ($TAG) to $BIN_DIR/notch"

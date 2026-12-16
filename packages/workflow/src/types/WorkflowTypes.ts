@@ -340,12 +340,17 @@ export interface IExecuteFunctions {
   ): Promise<INodeExecutionData[]>;
 }
 
+/** Mode in which a trigger node is activated. */
+export type TriggerMode = "manual" | "trigger";
+
 /**
  * Response returned by a `trigger` node to tear down its listener.
  */
 export interface ITriggerResponse {
   /** Stops the trigger listener cleanly on daemon shutdown or unregister. */
   closeFunction?: () => Promise<void> | void;
+  /** Invoked during one-shot `manual` runs (`notch run`) to emit an initial item. */
+  manualTriggerFunction?: () => Promise<void> | void;
 }
 
 /**
@@ -356,6 +361,8 @@ export interface ITriggerFunctions {
   emit(data: INodeExecutionData[][]): void;
   /** Reports an asynchronous trigger error so failures are never silent. */
   emitError(error: Error): void;
+  /** Returns `"manual"` during one-shot `notch run` or `"trigger"` in daemon mode. */
+  getMode(): TriggerMode;
   /** Resolves a static parameter on the trigger node. */
   getNodeParameter<T extends JsonValue = JsonValue>(
     parameterName: string,

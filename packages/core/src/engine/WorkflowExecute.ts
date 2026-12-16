@@ -484,6 +484,7 @@ export class WorkflowExecute {
       let triggerError: Error | undefined;
       const ctx = new TriggerContext({
         node: compiled,
+        mode: "manual",
         abortSignal: runtime.abortSignal,
         onEmit: (data) => {
           if (emitted === undefined) {
@@ -496,6 +497,7 @@ export class WorkflowExecute {
       });
 
       const handle = await registeredTrigger.implementation.trigger.call(ctx);
+      await handle.manualTriggerFunction?.();
       await handle.closeFunction?.();
       if (triggerError) {
         return { error: normalizeError(triggerError, nodeName) };

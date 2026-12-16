@@ -21,6 +21,7 @@ const result = await engine.run(workflow);
 ```
 
 ## Key Features
+
 - **Zero-retention forwarding**: Evicts upstream node outputs from RAM as soon as all consumers finish.
 - **Resilience**: Exponential-backoff retries on transient errors, `onError` routing, `AbortSignal` timeouts, and `workflowCallStack` recursion protection.
 - **Observability**: Atomic `[runId]`-prefixed `.log` appends with automatic secret/base64 redaction and size rotation.

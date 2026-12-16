@@ -28,4 +28,5 @@ export type {
   JsonValue,
   NodeErrorBehavior,
   NodeKind,
+  TriggerMode,
 } from "./WorkflowTypes.ts";

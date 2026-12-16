@@ -9,12 +9,15 @@ import type {
   INodeExecutionData,
   ITriggerFunctions,
   JsonValue,
+  TriggerMode,
 } from "@notch/workflow";
 
 /** Options required to construct a `TriggerContext`. */
 export interface ITriggerContextOptions {
   /** Compiled trigger node metadata. */
   node: ICompiledNode;
+  /** Activation mode (`"manual"` for one-shot runs, `"trigger"` for daemon). */
+  mode?: TriggerMode;
   /** Callback invoked when the trigger emits items. */
   onEmit: (data: INodeExecutionData[][]) => void;
   /** Callback invoked when the trigger encounters an asynchronous error. */
@@ -37,6 +40,11 @@ export class TriggerContext implements ITriggerFunctions {
   /** @inheritdoc */
   emitError(error: Error): void {
     this.options.onError(error);
+  }
+
+  /** @inheritdoc */
+  getMode(): TriggerMode {
+    return this.options.mode ?? "trigger";
   }
 
   /** @inheritdoc */

@@ -14,6 +14,7 @@ const compiled = await compileWorkflowFromFile(
 ```
 
 ## Key Exports
+
 - `compileWorkflowFromFile` / `compileWorkflowDefinition`: Validates DAGs, enforces `path.isAbsolute()`, checks `={{ ... }}` syntax, detects webhook/file collisions, and computes `consumerCount` + back-references.
 - `loadAndValidateActionSchema` / `assertPathContainment`: Validates `action.yaml` and prevents symlink escapes.
 - `evaluateExpression` / `validateExpressionSyntax`: Sandbox-free AST evaluator for `={{ ... }}`.

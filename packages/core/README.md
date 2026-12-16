@@ -6,11 +6,10 @@ Stack-based `WorkflowExecute` engine, zero-retention memory forwarding, executio
 
 ```ts
 import { NodeRegistry, WorkflowExecute } from "@notch/core";
-import { loadBaseNodes } from "@notch/nodes-base";
 import { compileWorkflowFromFile } from "@notch/workflow";
 
 const registry = new NodeRegistry();
-await loadBaseNodes(registry);
+await registry.loadNodesDirectory("/abs/path/to/nodes");
 
 const workflow = await compileWorkflowFromFile("/abs/path/to/flow.yaml", (t) =>
   registry.getSchema(t),

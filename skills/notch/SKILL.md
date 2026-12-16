@@ -48,15 +48,17 @@ connections:
     to: Fetch
 ```
 
-### Built-in Nodes (`@notch/nodes-base` — 24 Primitives)
+### Installed Nodes (`notch-io/nodes` & Custom Nodes)
 
-| Category | Node Types | Key Ports / Notes |
+Nodes are loaded from `~/.notch/nodes/` (the official `notch-io/nodes` pack) and `~/.notch/custom-nodes/` (local custom nodes). Run `notch nodes list` and `notch nodes info <name>` to inspect installed node schemas, inputs, outputs, and parameters:
+
+| Category | Typical Node Types | Key Ports / Notes |
 | :--- | :--- | :--- |
 | **Triggers** | `manual`, `schedule` | `schedule` uses `intervalMs` + `emitOnStart` |
 | **Webhooks** | `webhook`, `respondToWebhook` | `webhook` supports `authType` (`none`/`header`/`bearer`/`hmac`) & `responseMode` (`immediate`/`responseNode`) |
 | **Routers** | `if`, `switch`, `filter`, `compareDatasets` | `if`: `["true", "false"]`; `switch`: `["case0", "case1", "case2", "fallback"]`; `filter`: `["kept", "discarded"]`; `compareDatasets`: `["onlyInA", "same", "different", "onlyInB"]` |
 | **Shaping** | `set`, `splitOut`, `aggregate`, `removeDuplicates`, `sort`, `limit` | `removeDuplicates` routes to `["kept", "discarded"]` and supports `stateFile` persistence across runs |
-| **Flow** | `merge`, `wait`, `stopAndError` | `merge` takes `in0`/`in1`; `stopAndError` has `outputs: []` and halts with `errorMessage` |
+| **Flow** | `merge`, `wait`, `stopAndError`, `executeWorkflow` | `merge` takes `in0`/`in1`; `stopAndError` has `outputs: []` and halts with `errorMessage` |
 | **Web & I/O** | `httpRequest`, `htmlExtract`, `rssFeedRead`, `files` | `files` (`read`/`write`) enforces `path.isAbsolute()` and supports `IBinaryJson` |
 | **Compute** | `crypto`, `exec`, `code` | `crypto` (`hash`/`hmac`/`uuid`); `exec` (`Bun.spawn`); `code` (isolated subprocess with `timeoutMs`) |
 
@@ -89,13 +91,17 @@ Run CLI commands via `notch` (or `bun run packages/cli/src/index.ts` in the repo
 | Command | Purpose |
 | :--- | :--- |
 | `notch run <abs-workflow.yaml> [--node <name>]` | Compile and run once (or isolate `--node`), printing human-readable output |
-| `notch add <abs-workflow.yaml>` | Validate, save to `~/.notch/registry.json`, and hot-reload running daemon |
-| `notch remove <name-or-abs-path>` | Unregister workflow and hot-reload running daemon |
+| `notch workflow add <abs-workflow.yaml>` | Validate, save to `~/.notch/registry.json`, and hot-reload running daemon |
+| `notch workflow remove <name-or-abs-path>` | Unregister workflow and hot-reload running daemon |
+| `notch workflow [status \| info <name>]` | Inspect workflows loaded on the running daemon |
 | `notch serve [--port 5679] [--concurrency 10]` | Start `127.0.0.1` daemon for webhooks, schedules, and bounded runs |
 | `notch logs <name-or-abs-log-path> [--lines 50]` | Tail secret-redacted plain-text `.log` output |
-| `notch nodes list` | List all built-in and added nodes |
-| `notch nodes info <type>` | Inspect a node's `action.yaml` inputs, outputs, and params |
-| `notch nodes add <abs-node-dir>` | Validate and register a local custom node directory |
+| `notch nodes list` | List installed official and custom nodes |
+| `notch nodes info <name>` | Inspect a node's `action.yaml` inputs, outputs, and params |
+| `notch nodes install [--ref <ref>]` | Download & install the official `notch-io/nodes` pack into `~/.notch/nodes/` |
+| `notch nodes install <abs-node-dir>` | Validate and copy a local custom node into `~/.notch/custom-nodes/` |
+| `notch nodes update [--ref <ref>]` | Refresh the official `notch-io/nodes` pack in `~/.notch/nodes/` |
+| `notch nodes uninstall [<custom-name>]` | Remove the official pack (no args) or a specific custom node (`<name>`) |
 
 ### Secrets (`~/.notch/secrets.yaml`)
 Store credentials in `~/.notch/secrets.yaml` (`chmod 600`):

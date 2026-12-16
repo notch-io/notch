@@ -48,10 +48,16 @@ export default {
 };
 ```
 
-Register locally with an absolute path:
+Install a local custom node with an absolute path (it is validated and copied into `~/.notch/custom-nodes/<name>/`):
 ```bash
-notch nodes add /abs/path/to/my-node
+notch nodes install /abs/path/to/my-node
 notch nodes info myNode
+```
+
+Or install/update the official `notch-io/nodes` pack into `~/.notch/nodes/`:
+```bash
+notch nodes install
+notch nodes update
 ```
 
 ---
@@ -69,20 +75,20 @@ curl -fsSL https://api.github.com/repos/<owner>/<repo>/contents | jq -r '.[].nam
 curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/action.yaml
 ```
 
-### Option B: Download a standalone node repo into `~/.notch/nodes/<name>`
+### Option B: Download a standalone node repo and install locally
 ```bash
-mkdir -p ~/.notch/nodes/my-node/code
-curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/action.yaml -o ~/.notch/nodes/my-node/action.yaml
-curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/code/index.ts -o ~/.notch/nodes/my-node/code/index.ts
-curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/LICENSE -o ~/.notch/nodes/my-node/LICENSE
+mkdir -p /tmp/my-node/code
+curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/action.yaml -o /tmp/my-node/action.yaml
+curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/code/index.ts -o /tmp/my-node/code/index.ts
+curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/LICENSE -o /tmp/my-node/LICENSE
 
-# Validate & register with absolute path
-notch nodes add "$HOME/.notch/nodes/my-node"
+# Validate & install into ~/.notch/custom-nodes/
+notch nodes install /tmp/my-node
 ```
 
-### Option C: Fetch a single node folder from a monorepo via GitHub Trees API
+### Option C: Inspect a single node folder in `notch-io/nodes` via GitHub Trees API
 ```bash
-# List all files under packages/nodes-base/src/nodes/<nodeName>
-gh api repos/<owner>/<repo>/git/trees/main?recursive=1 \
-  --jq '.tree[] | select(.path | startswith("packages/nodes-base/src/nodes/<nodeName>/")) | .path'
+# List all files under nodes/<nodeName>/ in notch-io/nodes
+gh api repos/notch-io/nodes/git/trees/main?recursive=1 \
+  --jq '.tree[] | select(.path | startswith("nodes/<nodeName>/")) | .path'
 ```

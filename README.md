@@ -43,7 +43,7 @@
   </tr>
   <tr>
     <td><strong>No silent failures.</strong><br />Transient exponential-backoff retries, explicit <code>onError</code> routing, <code>onWorkflowError</code> hooks, and secret-redacted rotating <code>.log</code> files.</td>
-    <td><strong>Zero database. Zero path ambiguity.</strong><br />Explicit <code>notch add</code> into RAM, plain-text <code>~/.notch/secrets.yaml</code>, and universal <code>path.isAbsolute()</code> enforcement.</td>
+    <td><strong>Zero database. Zero path ambiguity.</strong><br />Explicit <code>notch workflow add</code> into RAM, plain-text <code>~/.notch/secrets.yaml</code>, and universal <code>path.isAbsolute()</code> enforcement.</td>
   </tr>
 </table>
 
@@ -60,14 +60,11 @@
 </p>
 
 <p align="center">
-  Notch ships <strong>24 composable primitives</strong> instead of thousands of brittle integrations—and writing your own node requires <strong>zero Notch imports</strong>.
+  Notch ships composable primitives via the official <a href="https://github.com/notch-io/nodes"><code>notch-io/nodes</code></a> registry—and writing your own node requires <strong>zero Notch imports</strong>.
 </p>
 
-- **Triggers & Webhooks:** `manual`, `schedule` (interval), `webhook` (`none` / `header` / `bearer` / `hmac` auth + `immediate` or `responseNode` mode)
-- **Flow & Routing:** `if`, `switch`, `filter`, `merge`, `wait`, `stopAndError`, `respondToWebhook`
-- **Data & Shaping:** `set`, `splitOut`, `aggregate`, `removeDuplicates` (with optional `stateFile`), `sort`, `limit`, `compareDatasets`
-- **Execution, Crypto & I/O:** `httpRequest` (with inline `IBinaryJson`), `htmlExtract` (`HTMLRewriter`), `rssFeedRead`, `files`, `crypto` (`Bun.CryptoHasher`), `exec` (`Bun.spawn`), and `code` (isolated subprocess with hard `timeoutMs`)
-- **Zero-dependency custom nodes:** Drop an `action.yaml` + `code/index.ts` in any folder, run `notch nodes add /abs/path/to/node`, and you're live. Any API, any local binary, any AI pipeline—**your only limitation is your creativity**.
+- **Official node pack (`notch-io/nodes`):** Run `notch nodes install` to pull triggers, webhooks, routers, data shaping, HTTP, HTML, RSS, files, crypto, `exec`, and isolated `code` nodes into `~/.notch/nodes/`.
+- **Zero-dependency custom nodes:** Drop an `action.yaml` + `code/index.ts` in any folder, run `notch nodes install /abs/path/to/node`, and it's installed into `~/.notch/custom-nodes/`—**your only limitation is your creativity**.
 
 ```ts
 // code/index.ts — zero Notch runtime imports required
@@ -109,7 +106,7 @@ npx skills add notch-io/notch --skill notch --global
 
 > *"Use the `notch` skill to build a workflow that checks my RSS feed every 5 minutes, deduplicates seen links, posts to `$secrets.discord.test`, tests it with `notch run`, and verifies the output in `notch logs`."*
 
-Your agent inspects `notch nodes info`, writes the YAML, validates it with `notch run`, reads `.log` or compile-time `hint:` output on any mistake, and registers it with `notch add`—no manual wiring required.
+Your agent inspects `notch nodes info`, writes the YAML, validates it with `notch run`, reads `.log` or compile-time `hint:` output on any mistake, and registers it with `notch workflow add`—no manual wiring required.
 
 <br />
 
@@ -127,8 +124,8 @@ Your agent inspects `notch nodes info`, writes the YAML, validates it with `notc
 flowchart LR
   yaml["workflow.yaml + action.yaml"] --> wf["@notch/workflow<br/>Compiler · Diagnostics · AST Expr"]
   wf --> core["@notch/core<br/>Stack Engine · Queue · Logs"]
-  nodes["@notch/nodes-base<br/>24 Primitives"] --> core
-  core --> cli["@notch/cli<br/>run · add · remove · serve · logs"]
+  nodes["notch-io/nodes + custom-nodes<br/>~/.notch/nodes · ~/.notch/custom-nodes"] --> core
+  core --> cli["@notch/cli<br/>run · workflow · serve · logs · nodes"]
   classDef notch fill:#F67C9D,stroke:#1E1F1E,color:#1E1F1E
   class core notch
 ```
@@ -137,8 +134,8 @@ flowchart LR
 | :--- | :--- |
 | **`@notch/workflow`** | Graph types, `action.yaml` validation, YAML compiler with cycle & collision checks, `hint:` diagnostics, safe AST expressions, `pairedItem` lineage. |
 | **`@notch/core`** | Stack-based `WorkflowExecute`, zero-retention eviction, `ExecuteContext`/`TriggerContext`/`WebhookContext`, `NodeRegistry`, redacted `.log` writer, `ExecutionQueue`. |
-| **`@notch/nodes-base`** | 24 self-contained primitive nodes covering triggers, webhooks, flow routing, data shaping, files, crypto, HTTP, HTML, RSS, `exec`, and isolated `code`. |
-| **`@notch/cli`** | Human-readable CLI (`run`, `add`, `remove`, `serve`, `logs`, `nodes`) and `127.0.0.1` daemon with `~/.notch/secrets.yaml` and hot-reload IPC. |
+| **`@notch/cli`** | Human-readable CLI (`run`, `workflow`, `serve`, `logs`, `nodes`) and `127.0.0.1` daemon with `~/.notch/secrets.yaml`, `~/.notch/nodes/`, `~/.notch/custom-nodes/`, and hot-reload IPC. |
+| **[`notch-io/nodes`](https://github.com/notch-io/nodes)** | Official self-contained node registry (`nodes/<name>/`) installed and updated via `notch nodes install` / `notch nodes update`. |
 
 <br />
 
@@ -177,11 +174,14 @@ irm https://raw.githubusercontent.com/notch-io/notch/main/installer/install.ps1 
 ```bash
 notch --version
 
+# Install the official node pack from notch-io/nodes
+notch nodes install
+
 # Run a workflow once
 notch run /abs/path/to/examples/system-health-audit.yaml
 
 # Register, start the 127.0.0.1 daemon, and inspect running workflows & logs
-notch add /abs/path/to/examples/news.yaml
+notch workflow add /abs/path/to/examples/news.yaml
 notch serve --port 5679 --concurrency 10
 notch workflow
 notch logs news-to-discord
@@ -198,7 +198,7 @@ bun run packages/cli/src/index.ts run /abs/path/to/examples/news.yaml
 
 </details>
 
-Want to contribute or build a new node? Read [CONTRIBUTING.md](CONTRIBUTING.md) and [ADDING-NODES.md](packages/nodes-base/ADDING-NODES.md).
+Want to contribute or build a new node? Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Notch Skill](skills/notch/SKILL.md).
 
 ---
 

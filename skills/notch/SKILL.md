@@ -2,14 +2,15 @@
 name: notch
 description: >-
   Guide for authoring Notch YAML workflows, using the notch CLI and daemon,
-  managing ~/.notch/secrets.yaml, authoring zero-dependency nodes, and fetching
-  community nodes via the GitHub API. Use whenever the user asks to create,
-  debug, run, or serve a Notch workflow or node.
+  managing ~/.notch/secrets.yaml, interpreting compile-time diagnostics,
+  authoring zero-dependency nodes, and fetching community nodes via the GitHub
+  API. Use whenever the user asks to create, debug, run, or serve a Notch
+  workflow or node.
 ---
 
 # Notch Workflow & CLI Skill
 
-Use this skill when building, running, or extending **Notch** automations.
+Use this skill when building, debugging, running, or extending **Notch** automations.
 
 ## 1. Authoring Notch Workflows (`workflow.yaml`)
 
@@ -47,6 +48,20 @@ connections:
     to: Fetch
 ```
 
+### Built-in Nodes (`@notch/nodes-base` — 24 Primitives)
+
+| Category | Node Types | Key Ports / Notes |
+| :--- | :--- | :--- |
+| **Triggers** | `manual`, `schedule` | `schedule` uses `intervalMs` + `emitOnStart` |
+| **Webhooks** | `webhook`, `respondToWebhook` | `webhook` supports `authType` (`none`/`header`/`bearer`/`hmac`) & `responseMode` (`immediate`/`responseNode`) |
+| **Routers** | `if`, `switch`, `filter`, `compareDatasets` | `if`: `["true", "false"]`; `switch`: `["case0", "case1", "case2", "fallback"]`; `filter`: `["kept", "discarded"]`; `compareDatasets`: `["onlyInA", "same", "different", "onlyInB"]` |
+| **Shaping** | `set`, `splitOut`, `aggregate`, `removeDuplicates`, `sort`, `limit` | `removeDuplicates` routes to `["kept", "discarded"]` and supports `stateFile` persistence across runs |
+| **Flow** | `merge`, `wait`, `stopAndError` | `merge` takes `in0`/`in1`; `stopAndError` has `outputs: []` and halts with `errorMessage` |
+| **Web & I/O** | `httpRequest`, `htmlExtract`, `rssFeedRead`, `files` | `files` (`read`/`write`) enforces `path.isAbsolute()` and supports `IBinaryJson` |
+| **Compute** | `crypto`, `exec`, `code` | `crypto` (`hash`/`hmac`/`uuid`); `exec` (`Bun.spawn`); `code` (isolated subprocess with `timeoutMs`) |
+
+> **YAML gotcha:** Always quote `"true"` and `"false"` in `fromOutput:` (e.g. `fromOutput: "true"`) so YAML parses them as strings, not booleans.
+
 ### Expressions (`={{ ... }}`)
 Notch uses a deterministic AST evaluator (no `node:vm` or `eval`):
 - `$json` — current item's JSON object
@@ -56,18 +71,20 @@ Notch uses a deterministic AST evaluator (no `node:vm` or `eval`):
 - `$runId`, `$now` — current run ID and ISO timestamp
 - Whitelisted helpers: `Math`, `JSON`, `Object.keys/values`, `Date.now()`, `String`/`Array` non-mutating methods
 
-### Multi-Output & Merge Connections
-- Routers (`if`: `["true", "false"]`; `switch`: `["case0", "case1", "case2", "fallback"]`) route items via `fromOutput`:
-  ```yaml
-  - from: Check
-    fromOutput: "true"        # Quote "true"/"false" in YAML so they parse as strings
-    to: NextNode
-  ```
-- Multi-input nodes (`merge`: `in0`, `in1`) use `toInput: 0` / `toInput: 1`.
+## 2. Compile-Time Static Checks & Diagnostics
 
-## 2. Using the `notch` CLI
+Notch validates workflows **before any node runs** and formats failures with `at <location>` and `hint:` suggestions (no error codes):
+- Relative `log:` or `type: path` parameters
+- Unknown parameter names, ports, or `$('Node')` back-references (with `Did you mean "..."?` hints)
+- Graph cycles (DAG required)
+- Invalid `={{ ... }}` syntax or blocked property access (`__proto__`, `constructor`, `prototype`)
+- Duplicate `webhook` paths (same-workflow and cross-workflow in `notch serve`)
+- Concurrent `files` (`operation: write`) or `removeDuplicates` (`stateFile`) path collisions
 
-Run via `notch` (or `bun run packages/cli/src/index.ts` in the monorepo):
+## 3. Using the `notch` CLI
+
+Install this skill via `npx skills add sapirrior/notch --skill notch`.
+Run CLI commands via `notch` (or `bun run packages/cli/src/index.ts` in the repo):
 
 | Command | Purpose |
 | :--- | :--- |
@@ -76,7 +93,7 @@ Run via `notch` (or `bun run packages/cli/src/index.ts` in the monorepo):
 | `notch remove <name-or-abs-path>` | Unregister workflow and hot-reload running daemon |
 | `notch serve [--port 5679] [--concurrency 10]` | Start `127.0.0.1` daemon for webhooks, schedules, and bounded runs |
 | `notch logs <name-or-abs-log-path> [--lines 50]` | Tail secret-redacted plain-text `.log` output |
-| `notch nodes list` | List all built-in (`@notch/nodes-base`) and added nodes |
+| `notch nodes list` | List all built-in and added nodes |
 | `notch nodes info <type>` | Inspect a node's `action.yaml` inputs, outputs, and params |
 | `notch nodes add <abs-node-dir>` | Validate and register a local custom node directory |
 
@@ -90,13 +107,13 @@ github:
 ```
 Leaf strings in `secrets.yaml` and `$env` are automatically masked as `***REDACTED***` in `.log` files.
 
-## 3. Custom Nodes & Fetching via GitHub API
+## 4. Custom Nodes & Fetching via GitHub API
 
 Custom nodes require **zero runtime imports** from Notch—just `action.yaml` + `code/index.ts`.
-For full node authoring templates and fetching nodes directly via the GitHub API (`gh api` / `curl`), see [NodeAuthoringAndGitHub.md](./references/NodeAuthoringAndGitHub.md).
+See [NodeAuthoringAndGitHub.md](./references/NodeAuthoringAndGitHub.md) for node templates and `curl` / `gh api` GitHub fetching commands.
 
-## 4. Verification Checklist
+## 5. Verification Checklist
 
-1. Confirm all file/log paths in YAML and CLI calls are absolute (`path.isAbsolute()`).
-2. Run `notch run /abs/path/to/flow.yaml` to test end-to-end execution.
-3. Inspect `notch logs <workflow-name>` to verify step timings, item counts, and secret redaction.
+1. Confirm all file, `log`, `stateFile`, and CLI paths are absolute (`path.isAbsolute()`).
+2. Run `notch run /abs/path/to/flow.yaml` (see `examples/news.yaml` and `examples/invalid-automation.yaml`).
+3. Inspect `notch logs <workflow-name>` to verify step timings, item counts, and `***REDACTED***` masking.

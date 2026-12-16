@@ -8,7 +8,7 @@
 
 <p align="center">
   <strong>Deterministic item-streaming workflow engine without UI or database overhead.</strong><br />
-  Declarative YAML workflows, zero-retention memory forwarding, and a plug-and-play node contract built on Bun.
+  Declarative YAML workflows, zero-retention memory forwarding, compile-time safety checks, and a zero-dependency node contract built on Bun.
 </p>
 
 <p align="center">
@@ -39,11 +39,11 @@
 <table>
   <tr>
     <td width="50%"><strong>Zero-retention memory.</strong><br />Compile-time consumer counting &amp; <code>$('Node')</code> back-ref scanning evict upstream outputs from RAM the instant they are consumed.</td>
-    <td width="50%"><strong>Git-native &amp; AI-native YAML.</strong><br />Clean, diffable YAML workflows with deterministic AST expressions (<code>={{ ... }}</code>)—no <code>node:vm</code> hangs or <code>eval()</code> escapes.</td>
+    <td width="50%"><strong>Compile-time safety &amp; hints.</strong><br />Catches cycles, bad <code>={{ ... }}</code> expressions, duplicate webhook routes, and concurrent file-write collisions before anything runs—with <code>at</code> locations and <code>hint:</code> suggestions.</td>
   </tr>
   <tr>
-    <td><strong>No silent failures.</strong><br />Transient exponential-backoff retries, explicit <code>onError</code> routing, <code>onWorkflowError</code> hooks, and secret-redacted <code>.log</code> files.</td>
-    <td><strong>Zero database. Zero path ambiguity.</strong><br />Explicit <code>notch add</code> into RAM, plain-text rotating logs, and universal <code>path.isAbsolute()</code> enforcement.</td>
+    <td><strong>No silent failures.</strong><br />Transient exponential-backoff retries, explicit <code>onError</code> routing, <code>onWorkflowError</code> hooks, and secret-redacted rotating <code>.log</code> files.</td>
+    <td><strong>Zero database. Zero path ambiguity.</strong><br />Explicit <code>notch add</code> into RAM, plain-text <code>~/.notch/secrets.yaml</code>, and universal <code>path.isAbsolute()</code> enforcement.</td>
   </tr>
 </table>
 
@@ -60,12 +60,13 @@
 </p>
 
 <p align="center">
-  Notch ships <strong>15 composable primitives</strong> instead of 6,000 brittle integrations—and writing your own node requires <strong>zero Notch imports</strong>.
+  Notch ships <strong>24 composable primitives</strong> instead of thousands of brittle integrations—and writing your own node requires <strong>zero Notch imports</strong>.
 </p>
 
-- **Triggers & Webhooks:** `manual`, `schedule` (interval), `webhook` (with `none`, `header`, `bearer`, and `hmac` auth)
-- **Flow & Shaping:** `if`, `switch`, `merge`, `wait`, `set`, `splitOut`, `aggregate`
-- **Execution & Web/I/O:** `httpRequest` (with inline `IBinaryJson`), `htmlExtract` (`HTMLRewriter`), `rssFeedRead`, `exec` (`Bun.spawn`), and `code` (isolated subprocess with hard `timeoutMs`)
+- **Triggers & Webhooks:** `manual`, `schedule` (interval), `webhook` (`none` / `header` / `bearer` / `hmac` auth + `immediate` or `responseNode` mode)
+- **Flow & Routing:** `if`, `switch`, `filter`, `merge`, `wait`, `stopAndError`, `respondToWebhook`
+- **Data & Shaping:** `set`, `splitOut`, `aggregate`, `removeDuplicates` (with optional `stateFile`), `sort`, `limit`, `compareDatasets`
+- **Execution, Crypto & I/O:** `httpRequest` (with inline `IBinaryJson`), `htmlExtract` (`HTMLRewriter`), `rssFeedRead`, `files`, `crypto` (`Bun.CryptoHasher`), `exec` (`Bun.spawn`), and `code` (isolated subprocess with hard `timeoutMs`)
 - **Zero-dependency custom nodes:** Drop an `action.yaml` + `code/index.ts` in any folder, run `notch nodes add /abs/path/to/node`, and you're live. Any API, any local binary, any AI pipeline—**your only limitation is your creativity**.
 
 ```ts
@@ -91,7 +92,7 @@ export default {
 </p>
 
 <p align="center">
-  No drag-and-drop canvas for an LLM to fight. Flat YAML, declarative <code>action.yaml</code> schemas, and plain-text <code>.log</code> traces give coding agents a closed-loop workflow engine they can author, run, and self-heal.
+  No drag-and-drop canvas for an LLM to fight. Flat YAML, declarative <code>action.yaml</code> schemas, actionable <code>hint:</code> diagnostics, and plain-text <code>.log</code> traces give coding agents a closed-loop workflow engine they can author, run, and self-heal.
 </p>
 
 **1. Install the Notch skill** using `npx skills`:
@@ -106,9 +107,9 @@ npx skills add sapirrior/notch --skill notch --global
 
 **2. Tell your AI what you need:**
 
-> *"Use the `notch` skill to build a workflow that checks my RSS feed every 5 minutes, filters for AI releases, posts to `$secrets.discord.test`, tests it with `notch run`, and verifies the output in `notch logs`."*
+> *"Use the `notch` skill to build a workflow that checks my RSS feed every 5 minutes, deduplicates seen links, posts to `$secrets.discord.test`, tests it with `notch run`, and verifies the output in `notch logs`."*
 
-Your agent inspects `notch nodes info`, writes the YAML, validates it with `notch run`, reads `.log` on any failure, and registers it with `notch add`—no manual wiring required.
+Your agent inspects `notch nodes info`, writes the YAML, validates it with `notch run`, reads `.log` or compile-time `hint:` output on any mistake, and registers it with `notch add`—no manual wiring required.
 
 <br />
 
@@ -124,9 +125,9 @@ Your agent inspects `notch nodes info`, writes the YAML, validates it with `notc
 
 ```mermaid
 flowchart LR
-  yaml["workflow.yaml + action.yaml"] --> wf["@notch/workflow<br/>Compiler · AST Expr · Lineage"]
+  yaml["workflow.yaml + action.yaml"] --> wf["@notch/workflow<br/>Compiler · Diagnostics · AST Expr"]
   wf --> core["@notch/core<br/>Stack Engine · Queue · Logs"]
-  nodes["@notch/nodes-base<br/>15 Primitives"] --> core
+  nodes["@notch/nodes-base<br/>24 Primitives"] --> core
   core --> cli["@notch/cli<br/>run · add · remove · serve · logs"]
   classDef notch fill:#F67C9D,stroke:#1E1F1E,color:#1E1F1E
   class core notch
@@ -134,10 +135,10 @@ flowchart LR
 
 | Package | Responsibility |
 | :--- | :--- |
-| **`@notch/workflow`** | Graph types, `action.yaml` validation, YAML compiler with cycle & `consumerCount` analysis, safe AST expressions, `pairedItem` lineage. |
+| **`@notch/workflow`** | Graph types, `action.yaml` validation, YAML compiler with cycle & collision checks, `hint:` diagnostics, safe AST expressions, `pairedItem` lineage. |
 | **`@notch/core`** | Stack-based `WorkflowExecute`, zero-retention eviction, `ExecuteContext`/`TriggerContext`/`WebhookContext`, `NodeRegistry`, redacted `.log` writer, `ExecutionQueue`. |
-| **`@notch/nodes-base`** | 15 self-contained primitive nodes (`manual`, `schedule`, `webhook`, `if`, `switch`, `merge`, `wait`, `set`, `splitOut`, `aggregate`, `code`, `exec`, `httpRequest`, `htmlExtract`, `rssFeedRead`). |
-| **`@notch/cli`** | Human-readable CLI (`run`, `add`, `remove`, `serve`, `logs`, `nodes`) and loopback `127.0.0.1` daemon with hot-reload IPC. |
+| **`@notch/nodes-base`** | 24 self-contained primitive nodes covering triggers, webhooks, flow routing, data shaping, files, crypto, HTTP, HTML, RSS, `exec`, and isolated `code`. |
+| **`@notch/cli`** | Human-readable CLI (`run`, `add`, `remove`, `serve`, `logs`, `nodes`) and `127.0.0.1` daemon with `~/.notch/secrets.yaml` and hot-reload IPC. |
 
 <br />
 
@@ -151,35 +152,21 @@ flowchart LR
   </picture>
 </p>
 
-```yaml
-# /abs/path/to/hello.yaml
-name: hello-notch
-log: /tmp/hello-notch.log
-nodes:
-  - name: Start
-    type: manual
-    params:
-      payload:
-        user: Ada
-  - name: Greet
-    type: set
-    params:
-      values:
-        message: "={{ 'Hello, ' + $json.user + '!' }}"
-connections:
-  - from: Start
-    to: Greet
-```
+See [examples/news.yaml](examples/news.yaml) (5-minute RSS-to-Discord automation) and [examples/invalid-automation.yaml](examples/invalid-automation.yaml) (compile-time typo & hint demo).
 
 ```bash
 bun install
-bun run packages/cli/src/index.ts run /abs/path/to/hello.yaml
 
-# Register & serve webhooks/schedules in the background
-bun run packages/cli/src/index.ts add /abs/path/to/hello.yaml
+# Run a workflow once
+bun run packages/cli/src/index.ts run /abs/path/to/examples/news.yaml
+
+# Add to ~/.notch/registry.json and serve webhooks/schedules on 127.0.0.1
+bun run packages/cli/src/index.ts add /abs/path/to/examples/news.yaml
 bun run packages/cli/src/index.ts serve --port 5679 --concurrency 10
-bun run packages/cli/src/index.ts logs hello-notch
+bun run packages/cli/src/index.ts logs news-to-discord
 ```
+
+Want to contribute or build a new node? Read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

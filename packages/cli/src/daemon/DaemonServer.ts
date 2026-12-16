@@ -6,7 +6,7 @@
  * @module @notch/cli/daemon
  */
 
-import { mkdir, stat } from "node:fs/promises";
+import { chmod, mkdir, rename, stat, writeFile } from "node:fs/promises";
 import {
   ExecutionQueue,
   NodeRegistry,
@@ -73,33 +73,82 @@ export class DaemonServer {
    */
   async start(): Promise<{ port: number; workflowCount: number }> {
     await mkdir(this.store.homeDir, { recursive: true });
-    this.controlToken = crypto.randomUUID();
-    await Bun.write(
-      this.store.tokenPath,
-      JSON.stringify({ port: this.port, token: this.controlToken }),
-    );
+    await this.assertNoLiveDaemon();
 
+    this.controlToken = crypto.randomUUID();
     await this.reloadAll();
 
-    this.server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: this.port,
-      fetch: (req) => this.handleRequest(req),
-    });
+    try {
+      this.server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: this.port,
+        development: false,
+        idleTimeout: 120,
+        fetch: (req) => this.handleRequest(req),
+        error: (err) => {
+          console.error("[notch] HTTP handler error:", err);
+          return Response.json(
+            { ok: false, error: "Internal Server Error" },
+            { status: 500 },
+          );
+        },
+      });
+    } catch (err) {
+      await this.stopTriggers();
+      throw err;
+    }
 
-    // Update token file with actual bound port (helpful when port=0)
-    await Bun.write(
-      this.store.tokenPath,
-      JSON.stringify({
-        port: this.server.port ?? this.port,
-        token: this.controlToken,
-      }),
-    );
+    const tokenPayload = JSON.stringify({
+      port: this.server.port ?? this.port,
+      token: this.controlToken,
+    });
+    const tmpTokenPath = `${this.store.tokenPath}.tmp-${process.pid}-${Date.now()}`;
+    await writeFile(tmpTokenPath, tokenPayload, { mode: 0o600 });
+    if (process.platform !== "win32") {
+      await chmod(tmpTokenPath, 0o600);
+    }
+    await rename(tmpTokenPath, this.store.tokenPath);
 
     return {
       port: this.server.port ?? this.port,
       workflowCount: this.workflows.size,
     };
+  }
+
+  private async assertNoLiveDaemon(): Promise<void> {
+    const tokenFile = Bun.file(this.store.tokenPath);
+    if (!(await tokenFile.exists())) {
+      return;
+    }
+    try {
+      const existing = (await tokenFile.json()) as {
+        port?: number;
+        token?: string;
+      };
+      if (typeof existing.port !== "number" || !existing.token) {
+        return;
+      }
+      const res = await fetch(
+        `http://127.0.0.1:${existing.port}/_notch/status`,
+        {
+          headers: { authorization: `Bearer ${existing.token}` },
+          signal: AbortSignal.timeout(1000),
+        },
+      );
+      if (res.ok) {
+        throw new Error(
+          `Notch daemon is already running on 127.0.0.1:${existing.port}`,
+        );
+      }
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        err.message.startsWith("Notch daemon is already running")
+      ) {
+        throw err;
+      }
+      // Stale token file; safe to proceed
+    }
   }
 
   /**
@@ -173,15 +222,30 @@ export class DaemonServer {
         const ctx = new TriggerContext({
           node: compiledNode,
           abortSignal: controller.signal,
+          creds: this.creds,
           onEmit: (data: INodeExecutionData[][]) => {
-            void this.queue
-              .enqueue(() =>
-                this.engine.run(workflow, {
-                  startNode: compiledNode.definition.name,
-                  initialData: data,
-                  creds: this.creds,
-                }),
-              )
+            const admission = this.queue.tryEnqueue(() =>
+              this.engine.run(workflow, {
+                startNode: compiledNode.definition.name,
+                initialData: data,
+                creds: this.creds,
+              }),
+            );
+            if (!admission.accepted) {
+              console.error(
+                `[notch] trigger run skipped (${admission.reason}) for "${workflow.name}"`,
+              );
+              return;
+            }
+            void admission.promise
+              .then((res) => {
+                if (!res.ok) {
+                  console.error(
+                    `[notch] trigger run failed for "${workflow.name}" (runId=${res.runId}):`,
+                    res.error?.message ?? "Workflow execution failed",
+                  );
+                }
+              })
               .catch((err) => {
                 console.error(
                   `[notch] trigger run failed for "${workflow.name}":`,
@@ -281,7 +345,8 @@ export class DaemonServer {
       query[key] = value;
     });
 
-    const rawText = await req.text();
+    const rawBytes = new Uint8Array(await req.arrayBuffer());
+    const rawText = new TextDecoder().decode(rawBytes);
     let body: JsonValue = rawText;
     if (headers["content-type"]?.includes("application/json") && rawText) {
       try {
@@ -294,9 +359,11 @@ export class DaemonServer {
     const ctx = new WebhookContext({
       node: route.node,
       body,
+      rawBody: rawBytes,
       headers,
       query,
       abortSignal: req.signal,
+      creds: this.creds,
     });
 
     const hookResult = await registered.implementation.webhook.call(ctx);
@@ -317,7 +384,7 @@ export class DaemonServer {
           }
         | undefined;
 
-      await this.queue.enqueue(() =>
+      const admission = this.queue.tryEnqueue(() =>
         this.engine.run(route.workflow, {
           startNode: route.node.definition.name,
           initialData: hookResult.workflowData!,
@@ -327,6 +394,41 @@ export class DaemonServer {
           },
         }),
       );
+
+      if (!admission.accepted) {
+        return Response.json(
+          {
+            ok: false,
+            error:
+              admission.reason === "draining"
+                ? "Server is draining"
+                : "Queue capacity exceeded",
+          },
+          {
+            status: admission.reason === "draining" ? 503 : 429,
+            ...(admission.reason === "full"
+              ? { headers: { "retry-after": "1" } }
+              : {}),
+          },
+        );
+      }
+
+      const runResult = await admission.promise;
+      if (!runResult.ok) {
+        console.error(
+          `[notch] webhook run failed for "${route.workflow.name}" (runId=${runResult.runId}):`,
+          runResult.error?.message ?? "Workflow execution failed",
+        );
+        if (!deferredResponse) {
+          return Response.json(
+            {
+              ok: false,
+              error: runResult.error?.message ?? "Workflow execution failed",
+            },
+            { status: 500 },
+          );
+        }
+      }
 
       const status =
         deferredResponse?.status ?? hookResult.webhookResponse?.status ?? 200;
@@ -341,14 +443,39 @@ export class DaemonServer {
     }
 
     if (hookResult.workflowData && hookResult.workflowData.length > 0) {
-      void this.queue
-        .enqueue(() =>
-          this.engine.run(route.workflow, {
-            startNode: route.node.definition.name,
-            initialData: hookResult.workflowData!,
-            creds: this.creds,
-          }),
-        )
+      const admission = this.queue.tryEnqueue(() =>
+        this.engine.run(route.workflow, {
+          startNode: route.node.definition.name,
+          initialData: hookResult.workflowData!,
+          creds: this.creds,
+        }),
+      );
+      if (!admission.accepted) {
+        return Response.json(
+          {
+            ok: false,
+            error:
+              admission.reason === "draining"
+                ? "Server is draining"
+                : "Queue capacity exceeded",
+          },
+          {
+            status: admission.reason === "draining" ? 503 : 429,
+            ...(admission.reason === "full"
+              ? { headers: { "retry-after": "1" } }
+              : {}),
+          },
+        );
+      }
+      void admission.promise
+        .then((res) => {
+          if (!res.ok) {
+            console.error(
+              `[notch] webhook run failed for "${route.workflow.name}" (runId=${res.runId}):`,
+              res.error?.message ?? "Workflow execution failed",
+            );
+          }
+        })
         .catch((err) => {
           console.error(
             `[notch] webhook run failed for "${route.workflow.name}":`,

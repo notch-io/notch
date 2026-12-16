@@ -5,9 +5,17 @@
  * @module @notch/cli/commands
  */
 
-import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { NodeRegistry, WorkflowExecute } from "@notch/core";
 import { compileWorkflowFromFile } from "@notch/workflow";
 import cliPkg from "../../package.json";
@@ -324,17 +332,47 @@ async function installLocalNode(
     return 1;
   }
 
-  const targetDir = join(store.customNodesDir, nodeName);
   await mkdir(store.customNodesDir, { recursive: true });
-  await rm(targetDir, { recursive: true, force: true });
-  await cp(sourceDir, targetDir, { recursive: true, dereference: true });
+  const resolvedSource = await realpath(sourceDir);
+  const resolvedCustomNodesDir = await realpath(store.customNodesDir);
+  const targetDir = join(resolvedCustomNodesDir, nodeName);
+  const resolvedTarget = resolve(targetDir);
 
-  const postCheck = new NodeRegistry();
-  await postCheck.loadNodeDirectory(targetDir);
+  const isSameOrNested = (parent: string, child: string): boolean => {
+    const rel = relative(parent, child);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  };
+
+  if (
+    isSameOrNested(resolvedSource, resolvedTarget) ||
+    isSameOrNested(resolvedTarget, resolvedSource)
+  ) {
+    io.stderr(
+      `Refusing to install node from "${resolvedSource}" into "${resolvedTarget}": source and target overlap`,
+    );
+    return 1;
+  }
+
+  const tempTargetDir = join(
+    resolvedCustomNodesDir,
+    `.tmp-${nodeName}-${process.pid}-${Date.now()}`,
+  );
+  try {
+    await cp(resolvedSource, tempTargetDir, {
+      recursive: true,
+      dereference: true,
+    });
+    const postCheck = new NodeRegistry();
+    await postCheck.loadNodeDirectory(tempTargetDir);
+    await rm(resolvedTarget, { recursive: true, force: true });
+    await rename(tempTargetDir, resolvedTarget);
+  } finally {
+    await rm(tempTargetDir, { recursive: true, force: true });
+  }
 
   const reloaded = await notifyDaemonReload(store);
   io.stdout(
-    `Installed custom node "${nodeName}" into ${targetDir}${reloaded ? " and reloaded daemon" : ""}.`,
+    `Installed custom node "${nodeName}" into ${resolvedTarget}${reloaded ? " and reloaded daemon" : ""}.`,
   );
   return 0;
 }
@@ -372,9 +410,31 @@ async function installOfficialNodes(
     return 1;
   }
 
-  const archiveUrl =
-    process.env.NOTCH_NODES_ARCHIVE_URL ??
-    `https://github.com/${nodesRepo}/archive/refs/heads/${encodeURIComponent(ref)}.tar.gz`;
+  const archiveIdx = args.indexOf("--archive");
+  let archiveUrl: string;
+  if (archiveIdx !== -1) {
+    const archiveArg = args[archiveIdx + 1];
+    if (!archiveArg) {
+      io.stderr("Missing value for --archive");
+      return 1;
+    }
+    if (
+      archiveArg.startsWith("https://") ||
+      archiveArg.startsWith("http://") ||
+      archiveArg.startsWith("file://")
+    ) {
+      archiveUrl = archiveArg;
+    } else if (isAbsolute(archiveArg)) {
+      archiveUrl = Bun.pathToFileURL(archiveArg).href;
+    } else {
+      io.stderr(
+        `Archive path must be an absolute path or URL: "${archiveArg}"`,
+      );
+      return 1;
+    }
+  } else {
+    archiveUrl = `https://github.com/${nodesRepo}/archive/refs/heads/${encodeURIComponent(ref)}.tar.gz`;
+  }
 
   const stagingRoot = join(
     tmpdir(),

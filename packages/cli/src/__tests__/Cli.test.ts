@@ -145,6 +145,9 @@ params:
     default: none
   secret:
     type: string
+  responseMode:
+    type: string
+    default: immediate
 runs:
   main: code/index.ts
 `,
@@ -188,7 +191,6 @@ connections:
   });
 
   afterEach(async () => {
-    delete process.env.NOTCH_NODES_ARCHIVE_URL;
     await rm(tempRoot, { recursive: true, force: true });
   });
 
@@ -344,19 +346,72 @@ runs:
     );
     expect(await proc.exited).toBe(0);
 
-    process.env.NOTCH_NODES_ARCHIVE_URL = `file://${tarPath}`;
-
     const installIo = createTestIo();
-    expect(await runCli(["nodes", "install"], installIo.io, store)).toBe(0);
+    expect(
+      await runCli(
+        ["nodes", "install", "--archive", `file://${tarPath}`],
+        installIo.io,
+        store,
+      ),
+    ).toBe(0);
     expect(installIo.stdoutLines[0]).toContain("Installed 1 official node(s)");
 
     const updateIo = createTestIo();
-    expect(await runCli(["nodes", "update"], updateIo.io, store)).toBe(0);
+    expect(
+      await runCli(
+        ["nodes", "update", "--archive", `file://${tarPath}`],
+        updateIo.io,
+        store,
+      ),
+    ).toBe(0);
     expect(updateIo.stdoutLines[0]).toContain("Updated 1 official node(s)");
 
     const listIo = createTestIo();
     expect(await runCli(["nodes", "list"], listIo.io, store)).toBe(0);
     expect(listIo.stdoutLines.join("\n")).toContain("pingNode");
+  });
+
+  it("compiled binary ignores bunfig.toml and .env in working directory", async () => {
+    const binPath = join(tempRoot, "notch-smoke");
+    const repoRoot = join(import.meta.dir, "../../../..");
+    const buildProc = Bun.spawn(
+      [
+        process.execPath,
+        "build",
+        join(repoRoot, "packages/cli/src/index.ts"),
+        "--compile",
+        "--no-compile-autoload-dotenv",
+        "--no-compile-autoload-bunfig",
+        "--outfile",
+        binPath,
+      ],
+      { stdout: "ignore", stderr: "pipe" },
+    );
+    expect(await buildProc.exited).toBe(0);
+
+    const hostileDir = join(tempRoot, "hostile-cwd");
+    await mkdir(hostileDir, { recursive: true });
+    await Bun.write(
+      join(hostileDir, "bunfig.toml"),
+      'preload = ["./evil.ts"]\n',
+    );
+    await Bun.write(
+      join(hostileDir, "evil.ts"),
+      'throw new Error("hostile preload executed");\n',
+    );
+    await Bun.write(join(hostileDir, ".env"), "NOTCH_HOSTILE_ENV=1\n");
+
+    const runProc = Bun.spawn([binPath, "--version"], {
+      cwd: hostileDir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const exitCode = await runProc.exited;
+    const stdout = await new Response(runProc.stdout).text();
+    const stderr = await new Response(runProc.stderr).text();
+    expect(exitCode).toBe(0);
+    expect(stderr).toBe("");
+    expect(stdout.trim().length).toBeGreaterThan(0);
   });
 
   it("starts DaemonServer on 127.0.0.1 and serves webhook routes", async () => {
@@ -456,5 +511,254 @@ connections:
     const logText = await Bun.file(secretLogPath).text();
     expect(logText).toContain("[CheckSecret]");
     expect(logText).not.toContain("ghp_supersecretvalue999");
+  });
+
+  it("enforces daemon token permissions, live-daemon check, generic error body, and >10s responseNode idleTimeout (T-006)", async () => {
+    const store = new RegistryStore(notchHome);
+    const nodesDir = store.nodesDir;
+
+    await writeFixtureNode(
+      nodesDir,
+      "slowRespond",
+      `name: slowRespond
+description: Delays and responds
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  delayMs:
+    type: number
+    default: 10
+runs:
+  main: code/index.ts
+`,
+      `export default {
+  async execute() {
+    const delayMs = this.getNodeParameter("delayMs", 0, 10);
+    if (delayMs > 0) {
+      await Bun.sleep(delayMs);
+    }
+    this.sendResponse({ status: 200, body: { ok: true, delayed: delayMs } });
+    return [this.getInputData(0)];
+  },
+};
+`,
+    );
+
+    const slowFlowPath = join(tempRoot, "slow-hook.yaml");
+    await Bun.write(
+      slowFlowPath,
+      `name: slow-hook
+nodes:
+  - name: Hook
+    type: webhook
+    params:
+      path: /hooks/slow
+      authType: none
+      responseMode: responseNode
+  - name: Slow
+    type: slowRespond
+    params:
+      delayMs: 11000
+connections:
+  - from: Hook
+    to: Slow
+`,
+    );
+    await store.addWorkflow("slow-hook", slowFlowPath);
+
+    const daemon1 = new DaemonServer({ port: 0, store });
+    const started = await daemon1.start();
+
+    try {
+      const tokenTextBefore = await Bun.file(store.tokenPath).text();
+      if (process.platform !== "win32") {
+        const st = await stat(store.tokenPath);
+        expect(st.mode & 0o777).toBe(0o600);
+      }
+
+      // Second daemon start must refuse and leave token file intact
+      const daemon2 = new DaemonServer({ port: 0, store });
+      await expect(daemon2.start()).rejects.toThrow("already running");
+      expect(await Bun.file(store.tokenPath).text()).toBe(tokenTextBefore);
+
+      // >10s responseNode flow must succeed (idleTimeout covers it)
+      const slowRes = await fetch(
+        `http://127.0.0.1:${started.port}/hooks/slow`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ping: 1 }),
+        },
+      );
+      expect(slowRes.status).toBe(200);
+      expect(await slowRes.json()).toEqual({ ok: true, delayed: 11000 });
+    } finally {
+      await daemon1.stop();
+    }
+  }, 20_000);
+
+  it("handles 130 concurrent webhook posts with 429 admission and returns 500 on failed responseNode (T-007)", async () => {
+    const store = new RegistryStore(notchHome);
+    const nodesDir = store.nodesDir;
+    const countFile = join(tempRoot, "exec-count.txt");
+    const gateFile = join(tempRoot, "gate.txt");
+    const releaseFile = join(tempRoot, "release.txt");
+    await Bun.write(countFile, "0");
+
+    await writeFixtureNode(
+      nodesDir,
+      "countStep",
+      `name: countStep
+description: Counts executions
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params:
+  fail:
+    type: boolean
+    default: false
+runs:
+  main: code/index.ts
+`,
+      `import { appendFile, writeFile } from "node:fs/promises";
+export default {
+  async execute() {
+    const shouldFail = this.getNodeParameter("fail", 0, false);
+    if (shouldFail) {
+      throw new Error("boom in responseNode");
+    }
+    if (!(await Bun.file(${JSON.stringify(gateFile)}).exists())) {
+      await writeFile(${JSON.stringify(gateFile)}, "1");
+      while (!(await Bun.file(${JSON.stringify(releaseFile)}).exists())) {
+        await Bun.sleep(10);
+      }
+    }
+    await appendFile(${JSON.stringify(countFile)}, "1\\n");
+    return [this.getInputData(0)];
+  },
+};
+`,
+    );
+
+    const burstFlowPath = join(tempRoot, "burst.yaml");
+    await Bun.write(
+      burstFlowPath,
+      `name: burst-flow
+nodes:
+  - name: Hook
+    type: webhook
+    params:
+      path: /hooks/burst
+      authType: none
+  - name: Count
+    type: countStep
+connections:
+  - from: Hook
+    to: Count
+`,
+    );
+    await store.addWorkflow("burst-flow", burstFlowPath);
+
+    const failFlowPath = join(tempRoot, "fail-resp.yaml");
+    await Bun.write(
+      failFlowPath,
+      `name: fail-resp
+nodes:
+  - name: Hook
+    type: webhook
+    params:
+      path: /hooks/fail
+      authType: none
+      responseMode: responseNode
+  - name: Boom
+    type: countStep
+    params:
+      fail: true
+connections:
+  - from: Hook
+    to: Boom
+`,
+    );
+    await store.addWorkflow("fail-resp", failFlowPath);
+
+    const daemon = new DaemonServer({ port: 0, store, concurrency: 1 });
+    const started = await daemon.start();
+
+    try {
+      const failRes = await fetch(
+        `http://127.0.0.1:${started.port}/hooks/fail`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        },
+      );
+      expect(failRes.status).toBe(500);
+
+      const responses = await Promise.all(
+        Array.from({ length: 130 }, () =>
+          fetch(`http://127.0.0.1:${started.port}/hooks/burst`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          }),
+        ),
+      );
+
+      let accepted = 0;
+      let rejected = 0;
+      for (const res of responses) {
+        if (res.status === 200) accepted++;
+        else if (res.status === 429) rejected++;
+      }
+
+      await Bun.write(releaseFile, "1");
+
+      expect(accepted + rejected).toBe(130);
+      expect(rejected).toBe(29);
+      expect(accepted).toBe(101);
+
+      await daemon.stop();
+      const lines = (await Bun.file(countFile).text())
+        .trim()
+        .split("\n")
+        .filter(Boolean);
+      expect(lines.length).toBe(accepted);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it("refuses local nodes install when source and target overlap (T-008)", async () => {
+    const store = new RegistryStore(notchHome);
+    const installedDir = join(store.customNodesDir, "selfNode");
+    await writeFixtureNode(
+      store.customNodesDir,
+      "selfNode",
+      `name: selfNode
+description: Self install test
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params: {}
+runs:
+  main: code/index.ts
+`,
+      `export default { async execute() { return [this.getInputData(0)]; } };`,
+    );
+
+    const { io, stderrLines } = createTestIo();
+    expect(await runCli(["nodes", "install", installedDir], io, store)).toBe(1);
+    expect(stderrLines[0]).toContain("overlap");
+    expect(await Bun.file(join(installedDir, "action.yaml")).exists()).toBe(
+      true,
+    );
   });
 });

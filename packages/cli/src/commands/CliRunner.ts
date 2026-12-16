@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { NodeRegistry, WorkflowExecute } from "@notch/core";
+import { NodeRegistry, WorkflowExecutor } from "@notch/core";
 import { nodeApiDts } from "@notch/node-api";
 import { compileWorkflowFromFile } from "@notch/workflow";
 import cliPkg from "../../package.json";
@@ -150,12 +150,11 @@ async function handleRun(
     registry.getSchema(type),
   );
 
-  const engine = new WorkflowExecute(registry);
+  const engine = new WorkflowExecutor(registry);
   const result = await engine.run(compiled, {
     creds,
-    ...(targetNode !== undefined
-      ? { startNode: targetNode, destinationNode: targetNode }
-      : {}),
+    homeDir: store.homeDir,
+    ...(targetNode !== undefined ? { startNode: targetNode } : {}),
   });
 
   if (!result.ok) {
@@ -165,7 +164,7 @@ async function handleRun(
     return 1;
   }
 
-  const items = result.data.flat();
+  const items = result.outputs.flat();
   io.stdout(
     `Workflow "${compiled.name}" completed (${result.executedNodes.length} node(s), ${items.length} output item(s)).`,
   );

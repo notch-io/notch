@@ -57,10 +57,14 @@ runs:
   main: code/index.ts
 `,
       `export default {
-  async trigger() {
-    const payload = this.getNodeParameter("payload", 0, {});
-    this.emit([[{ json: payload }]]);
-    return { closeFunction: async () => {} };
+  async start(ctx) {
+    const payload = await ctx.param("payload");
+    return {
+      async triggerNow() {
+        await ctx.emit([{ json: payload ?? {} }]);
+      },
+      async stop() {},
+    };
   },
 };
 `,
@@ -85,14 +89,10 @@ runs:
   main: code/index.ts
 `,
       `export default {
-  async execute() {
-    const items = this.getInputData(0);
-    return [
-      items.map((item, idx) => ({
-        json: { ...item.json, greeting: this.getNodeParameter("greeting", idx, "") },
-        pairedItem: { item: idx },
-      })),
-    ];
+  async run(ctx) {
+    return ctx.each(async (item, idx) => ({
+      json: { ...item.json, greeting: await ctx.param("greeting", idx) },
+    }));
   },
 };
 `,
@@ -119,15 +119,15 @@ runs:
   main: code/index.ts
 `,
       `export default {
-  async execute() {
-    const items = this.getInputData(0);
+  async run(ctx) {
+    const items = ctx.input();
     const t = [];
     const f = [];
     for (let idx = 0; idx < items.length; idx++) {
-      if (this.getNodeParameter("condition", idx)) t.push(items[idx]);
+      if (await ctx.param("condition", idx)) t.push(items[idx]);
       else f.push(items[idx]);
     }
-    return [t, f];
+    return { true: t, false: f };
   },
 };
 `,
@@ -160,17 +160,15 @@ runs:
   main: code/index.ts
 `,
       `export default {
-  async webhook() {
-    const headers = this.getHeaderData();
-    const authType = this.getNodeParameter("authType", 0, "none");
-    const secret = this.getNodeParameter("secret", 0, "");
-    if (authType === "bearer" && headers.authorization !== \`Bearer \${secret}\`) {
-      return { webhookResponse: new Response("Unauthorized", { status: 401 }) };
+  async handle(ctx) {
+    const authType = await ctx.param("authType");
+    const secret = await ctx.param("secret");
+    if (authType === "bearer" && !ctx.safeEqual(ctx.request.headers.authorization ?? "", \`Bearer \${secret}\`)) {
+      return { response: { status: 401, body: { ok: false } } };
     }
-    const body = this.getBodyData();
     return {
-      workflowData: [[{ json: body }]],
-      webhookResponse: new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      items: [{ json: { body: ctx.request.json() } }],
+      response: { status: 200, body: { ok: true } },
     };
   },
 };
@@ -242,8 +240,8 @@ runs:
   main: code/index.ts
 `,
       `export default {
-  async execute() {
-    return [this.getInputData(0)];
+  async run(ctx) {
+    return [...ctx.input()];
   },
 };
 `,
@@ -345,8 +343,8 @@ runs:
   main: code/index.ts
 `,
       `export default {
-  async execute() {
-    return [this.getInputData(0)];
+  async run(ctx) {
+    return [...ctx.input()];
   },
 };
 `,
@@ -552,13 +550,13 @@ runs:
   main: code/index.ts
 `,
       `export default {
-  async execute() {
-    const delayMs = this.getNodeParameter("delayMs", 0, 10);
+  async run(ctx) {
+    const delayMs = await ctx.param("delayMs");
     if (delayMs > 0) {
       await Bun.sleep(delayMs);
     }
-    this.sendResponse({ status: 200, body: { ok: true, delayed: delayMs } });
-    return [this.getInputData(0)];
+    ctx.respond({ status: 200, body: { ok: true, delayed: delayMs } });
+    return [...ctx.input()];
   },
 };
 `,
@@ -647,8 +645,8 @@ runs:
 `,
       `import { appendFile, writeFile } from "node:fs/promises";
 export default {
-  async execute() {
-    const shouldFail = this.getNodeParameter("fail", 0, false);
+  async run(ctx) {
+    const shouldFail = await ctx.param("fail");
     if (shouldFail) {
       throw new Error("boom in responseNode");
     }
@@ -659,7 +657,7 @@ export default {
       }
     }
     await appendFile(${JSON.stringify(countFile)}, "1\\n");
-    return [this.getInputData(0)];
+    return [...ctx.input()];
   },
 };
 `,
@@ -775,7 +773,7 @@ params: {}
 runs:
   main: code/index.ts
 `,
-      `export default { async execute() { return [this.getInputData(0)]; } };`,
+      `export default { async run(ctx) { return [...ctx.input()]; } };`,
     );
 
     const { io, stderrLines } = createTestIo();

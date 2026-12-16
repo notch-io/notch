@@ -12,15 +12,13 @@ import {
   NodeRegistry,
   TriggerContext,
   WebhookContext,
-  WorkflowExecute,
+  WorkflowExecutor,
 } from "@notch/core";
+import type { Item, JsonValue, TriggerHandle } from "@notch/node-api";
 import {
   compileWorkflowFromFile,
   type ICompiledNode,
   type ICompiledWorkflow,
-  type INodeExecutionData,
-  type ITriggerResponse,
-  type JsonValue,
   NotchDiagnosticError,
 } from "@notch/workflow";
 import { RegistryStore } from "../registry/index.ts";
@@ -47,7 +45,7 @@ export class DaemonServer {
   readonly store: RegistryStore;
   readonly registry = new NodeRegistry();
   readonly queue: ExecutionQueue;
-  private readonly engine: WorkflowExecute;
+  private readonly engine: WorkflowExecutor;
   private readonly workflows = new Map<string, ICompiledWorkflow>();
   private readonly webhookRoutes = new Map<string, WebhookRoute>();
   private creds: Record<string, JsonValue> = {};
@@ -65,7 +63,7 @@ export class DaemonServer {
     this.queue = new ExecutionQueue({
       maxConcurrentRuns: options.concurrency ?? 10,
     });
-    this.engine = new WorkflowExecute(this.registry);
+    this.engine = new WorkflowExecutor(this.registry);
   }
 
   /**
@@ -215,27 +213,37 @@ export class DaemonServer {
         this.webhookRoutes.set(normalized, { workflow, node: compiledNode });
       } else if (compiledNode.schema.kind === "trigger") {
         const registered = this.registry.get(compiledNode.definition.type);
-        if (!registered?.implementation.trigger) {
+        if (!registered?.implementation.start) {
           continue;
         }
         const controller = new AbortController();
         const ctx = new TriggerContext({
           node: compiledNode,
-          abortSignal: controller.signal,
-          creds: this.creds,
-          onEmit: (data: INodeExecutionData[][]) => {
+          mode: "daemon",
+          signal: controller.signal,
+          creds: this.creds as Record<string, JsonValue>,
+          expressionCache: workflow.parsedExpressions,
+          pathContext: {
+            workflowName: workflow.name,
+            ...(workflow.sourcePath
+              ? { workflowSourcePath: workflow.sourcePath }
+              : {}),
+            homeDir: this.store.homeDir,
+          },
+          onEmit: async (items: Item[]) => {
             const admission = this.queue.tryEnqueue(() =>
               this.engine.run(workflow, {
                 startNode: compiledNode.definition.name,
-                initialData: data,
-                creds: this.creds,
+                initialData: [items],
+                creds: this.creds as Record<string, JsonValue>,
+                homeDir: this.store.homeDir,
               }),
             );
             if (!admission.accepted) {
               console.error(
                 `[notch] trigger run skipped (${admission.reason}) for "${workflow.name}"`,
               );
-              return;
+              return { accepted: false };
             }
             void admission.promise
               .then((res) => {
@@ -252,8 +260,9 @@ export class DaemonServer {
                   err,
                 );
               });
+            return { accepted: true };
           },
-          onError: (err) => {
+          onFail: (err) => {
             console.error(
               `[notch] trigger error in "${workflow.name}/${compiledNode.definition.name}":`,
               err,
@@ -261,10 +270,9 @@ export class DaemonServer {
           },
         });
 
-        const res: ITriggerResponse =
-          await registered.implementation.trigger.call(ctx);
+        const res: TriggerHandle = await registered.implementation.start(ctx);
         this.activeTriggers.push({
-          ...(res.closeFunction ? { close: res.closeFunction } : {}),
+          ...(res.stop ? { close: res.stop } : {}),
           controller,
         });
       }
@@ -331,7 +339,7 @@ export class DaemonServer {
     }
 
     const registered = this.registry.get(route.node.definition.type);
-    if (!registered?.implementation.webhook) {
+    if (!registered?.implementation.handle) {
       return new Response("Webhook implementation missing", { status: 500 });
     }
 
@@ -358,23 +366,32 @@ export class DaemonServer {
 
     const ctx = new WebhookContext({
       node: route.node,
+      method: req.method,
       body,
       rawBody: rawBytes,
       headers,
       query,
-      abortSignal: req.signal,
-      creds: this.creds,
+      signal: req.signal,
+      creds: this.creds as Record<string, JsonValue>,
+      expressionCache: route.workflow.parsedExpressions,
+      pathContext: {
+        workflowName: route.workflow.name,
+        ...(route.workflow.sourcePath
+          ? { workflowSourcePath: route.workflow.sourcePath }
+          : {}),
+        homeDir: this.store.homeDir,
+      },
     });
 
-    const hookResult = await registered.implementation.webhook.call(ctx);
+    const hookResult = await registered.implementation.handle(ctx);
     const responseMode = String(
       route.node.definition.params?.responseMode ?? "immediate",
     );
 
     if (
       responseMode === "responseNode" &&
-      hookResult.workflowData &&
-      hookResult.workflowData.length > 0
+      hookResult.items &&
+      hookResult.items.length > 0
     ) {
       let deferredResponse:
         | {
@@ -387,8 +404,9 @@ export class DaemonServer {
       const admission = this.queue.tryEnqueue(() =>
         this.engine.run(route.workflow, {
           startNode: route.node.definition.name,
-          initialData: hookResult.workflowData!,
-          creds: this.creds,
+          initialData: [hookResult.items!],
+          creds: this.creds as Record<string, JsonValue>,
+          homeDir: this.store.homeDir,
           onSendResponse: (res) => {
             deferredResponse = res;
           },
@@ -431,23 +449,24 @@ export class DaemonServer {
       }
 
       const status =
-        deferredResponse?.status ?? hookResult.webhookResponse?.status ?? 200;
+        deferredResponse?.status ?? hookResult.response?.status ?? 200;
       const resBody = deferredResponse?.body ??
-        hookResult.webhookResponse?.body ?? { ok: true };
+        hookResult.response?.body ?? { ok: true };
       const resHeaders =
-        deferredResponse?.headers ?? hookResult.webhookResponse?.headers;
+        deferredResponse?.headers ?? hookResult.response?.headers;
       return Response.json(resBody, {
         status,
         ...(resHeaders ? { headers: resHeaders } : {}),
       });
     }
 
-    if (hookResult.workflowData && hookResult.workflowData.length > 0) {
+    if (hookResult.items && hookResult.items.length > 0) {
       const admission = this.queue.tryEnqueue(() =>
         this.engine.run(route.workflow, {
           startNode: route.node.definition.name,
-          initialData: hookResult.workflowData!,
-          creds: this.creds,
+          initialData: [hookResult.items!],
+          creds: this.creds as Record<string, JsonValue>,
+          homeDir: this.store.homeDir,
         }),
       );
       if (!admission.accepted) {
@@ -484,12 +503,12 @@ export class DaemonServer {
         });
     }
 
-    const status = hookResult.webhookResponse?.status ?? 200;
-    const resBody = hookResult.webhookResponse?.body ?? { ok: true };
+    const status = hookResult.response?.status ?? 200;
+    const resBody = hookResult.response?.body ?? { ok: true };
     return Response.json(resBody, {
       status,
-      ...(hookResult.webhookResponse?.headers
-        ? { headers: hookResult.webhookResponse.headers }
+      ...(hookResult.response?.headers
+        ? { headers: hookResult.response.headers }
         : {}),
     });
   }

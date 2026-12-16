@@ -7,6 +7,10 @@ import {
 } from "@notch/core";
 import { compileWorkflowDefinition } from "@notch/workflow";
 import { loadBaseNodes } from "../index.ts";
+import {
+  getNextCronDate,
+  parseCronExpression,
+} from "../nodes/schedule/code/index.ts";
 
 describe("@notch/nodes-base core 6", () => {
   it("loads all 25 base nodes via NodeRegistry and runs if + set", async () => {
@@ -149,6 +153,45 @@ describe("@notch/nodes-base core 6", () => {
     await Bun.sleep(25);
     expect(countAtClose).toBeGreaterThanOrEqual(2);
     expect(emits).toBe(countAtClose);
+  });
+
+  it("keeps manual silent in daemon trigger mode and parses 5-field cron expressions", async () => {
+    const registry = new NodeRegistry();
+    await loadBaseNodes(registry);
+
+    const manualEntry = registry.get("manual")!;
+    const compiledManual = compileWorkflowDefinition(
+      {
+        name: "manual-mode-test",
+        nodes: [
+          { name: "Start", type: "manual", params: { payload: { ok: 1 } } },
+        ],
+        connections: [],
+      },
+      (t) => registry.getSchema(t),
+    );
+
+    let emitted = 0;
+    const daemonCtx = new TriggerContext({
+      node: compiledManual.nodes.get("Start")!,
+      mode: "trigger",
+      onEmit: () => {
+        emitted++;
+      },
+      onError: () => undefined,
+      abortSignal: new AbortController().signal,
+    });
+    const daemonHandle =
+      await manualEntry.implementation.trigger!.call(daemonCtx);
+    expect(emitted).toBe(0);
+    await daemonHandle.manualTriggerFunction?.();
+    expect(emitted).toBe(1);
+
+    const parsed = parseCronExpression("30 9 * * 1-5");
+    const next = getNextCronDate(parsed, new Date("2026-12-16T08:00:00"));
+    expect(next.getHours()).toBe(9);
+    expect(next.getMinutes()).toBe(30);
+    expect(() => parseCronExpression("bad cron")).toThrow("invalid cron");
   });
 
   it("executes httpRequest for JSON, binary IBinaryJson, and transient 503 retries", async () => {

@@ -1,18 +1,22 @@
 name: schedule
-description: Interval-based trigger node for recurring background automations.
+description: Cron or interval trigger node for recurring background automations.
 kind: trigger
 inputs: []
 outputs:
   - main
 params:
+  cron:
+    type: string
+    required: false
+    description: Standard 5-field cron expression (e.g. "0 9 * * *" or "*/5 * * * *").
   intervalMs:
     type: number
-    required: true
-    description: Interval in milliseconds between trigger emissions.
+    required: false
+    description: Interval in milliseconds between trigger emissions (when cron is omitted).
   emitOnStart:
     type: boolean
     required: false
     default: false
-    description: Whether to emit immediately when activated.
+    description: Whether to emit immediately when activated in daemon mode.
 runs:
   main: code/index.ts

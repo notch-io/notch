@@ -1,0 +1,58 @@
+#!/usr/bin/env sh
+set -eu
+
+REPO_URL="https://github.com/notch-io/notch.git"
+CLONE_DIR="${NOTCH_SRC_DIR:-$PWD/notch}"
+BIN_DIR="${PREFIX:-$HOME/.local}/bin"
+
+if ! command -v git >/dev/null 2>&1; then
+  if command -v pkg >/dev/null 2>&1; then
+    pkg install -y git
+  else
+    echo "Error: git is required." >&2
+    exit 1
+  fi
+fi
+
+if ! command -v bun >/dev/null 2>&1; then
+  echo "Bun not found. Installing Bun..."
+  if command -v pkg >/dev/null 2>&1 && pkg show bun >/dev/null 2>&1; then
+    pkg install -y bun
+  elif command -v curl >/dev/null 2>&1; then
+    curl -fsSL https://bun.sh/install | bash
+    export PATH="$HOME/.bun/bin:$PATH"
+  else
+    echo "Error: bun is not installed and neither pkg nor curl is available." >&2
+    exit 1
+  fi
+fi
+
+if [ -d "$CLONE_DIR" ]; then
+  echo "Error: target directory already exists: $CLONE_DIR" >&2
+  exit 1
+fi
+
+TAG="${NOTCH_VERSION:-}"
+if [ -z "$TAG" ]; then
+  TAG="$(git ls-remote --tags --refs --sort=-v:refname "$REPO_URL" | head -n 1 | sed 's|.*refs/tags/||')"
+fi
+
+if [ -z "$TAG" ]; then
+  echo "Error: could not find any release tags on $REPO_URL" >&2
+  exit 1
+fi
+
+echo "Cloning notch ($TAG) into $CLONE_DIR..."
+git clone --depth 1 --branch "$TAG" "$REPO_URL" "$CLONE_DIR"
+
+cd "$CLONE_DIR"
+echo "Installing workspace dependencies..."
+bun install --frozen-lockfile
+
+echo "Compiling notch binary..."
+mkdir -p "$BIN_DIR"
+bun build packages/cli/src/index.ts --compile --outfile "$BIN_DIR/notch"
+chmod +x "$BIN_DIR/notch"
+
+echo "Installed notch ($TAG) to $BIN_DIR/notch"
+echo "Run 'notch help' to get started."

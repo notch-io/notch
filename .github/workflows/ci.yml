@@ -1,0 +1,85 @@
+name: CI & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+
+jobs:
+  check:
+    name: Format, Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check formatting
+        run: bun run fmt:check
+
+      - name: Type check
+        run: bun check
+
+      - name: Run tests
+        run: bun test
+
+      - name: Build packages
+        run: bun run build
+
+  release:
+    name: Build OS Binaries & Release
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Validate tag matches package.json versions
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          TAG_VERSION="$TAG_VERSION" bun -e '
+            const tag = process.env.TAG_VERSION;
+            const root = await Bun.file("package.json").json();
+            const cli = await Bun.file("packages/cli/package.json").json();
+            if (root.version !== tag || cli.version !== tag) {
+              console.error(`Tag v${tag} does not match package.json (${root.version}) or packages/cli/package.json (${cli.version})`);
+              process.exit(1);
+            }
+            console.log(`Verified tag v${tag} matches package.json versions.`);
+          '
+
+      - name: Compile standalone binaries for all OS targets
+        run: |
+          mkdir -p dist/release
+          bun build packages/cli/src/index.ts --compile --target=bun-linux-x64 --outfile dist/release/notch-linux-x64
+          bun build packages/cli/src/index.ts --compile --target=bun-linux-arm64 --outfile dist/release/notch-linux-arm64
+          bun build packages/cli/src/index.ts --compile --target=bun-darwin-x64 --outfile dist/release/notch-darwin-x64
+          bun build packages/cli/src/index.ts --compile --target=bun-darwin-arm64 --outfile dist/release/notch-darwin-arm64
+          bun build packages/cli/src/index.ts --compile --target=bun-windows-x64 --outfile dist/release/notch-windows-x64.exe
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/release/*
+          generate_release_notes: true

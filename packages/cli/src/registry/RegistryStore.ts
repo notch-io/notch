@@ -7,7 +7,7 @@
 import { mkdir, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { atomicWrite, withLock } from "@notch/core";
+import { atomicWrite, type INodesLockData, withLock } from "@notch/core";
 import { isPlainObject, type JsonValue, parseYamlFile } from "@notch/workflow";
 
 /** Single registered workflow entry in `registry.json`. */
@@ -80,6 +80,39 @@ export class RegistryStore {
       throw new Error(`${this.secretsPath}: root must be a YAML mapping`);
     }
     return parsed as Record<string, JsonValue>;
+  }
+
+  /** Reads `nodes.lock.json` if present, returning an empty lock structure otherwise. */
+  async loadNodesLock(): Promise<INodesLockData> {
+    const file = Bun.file(this.nodesLockPath);
+    if (!(await file.exists())) {
+      return { v: 1, official: {}, custom: {} };
+    }
+    try {
+      const parsed = (await file.json()) as Partial<INodesLockData>;
+      return {
+        v: 1,
+        official: isPlainObject(parsed.official)
+          ? (parsed.official as INodesLockData["official"])
+          : {},
+        custom: isPlainObject(parsed.custom)
+          ? (parsed.custom as INodesLockData["custom"])
+          : {},
+      };
+    } catch {
+      return { v: 1, official: {}, custom: {} };
+    }
+  }
+
+  /** Atomically updates `nodes.lock.json` under lock. */
+  async saveNodesLock(lock: INodesLockData): Promise<void> {
+    await withLock(`${this.nodesLockPath}.lock`, async () => {
+      await atomicWrite(
+        this.nodesLockPath,
+        `${JSON.stringify(lock, null, 2)}\n`,
+        { mode: 0o600 },
+      );
+    });
   }
 
   /**

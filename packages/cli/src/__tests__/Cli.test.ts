@@ -205,14 +205,14 @@ connections:
     const store = new RegistryStore(notchHome);
     const { io, stderrLines } = createTestIo();
 
-    expect(await runCli(["run", "relative.yaml"], io, store)).toBe(1);
+    expect(await runCli(["run", "relative.yaml"], io, store)).toBe(2);
     expect(stderrLines[0]).toContain("must be absolute");
 
     expect(await runCli(["workflow", "add", "relative.yaml"], io, store)).toBe(
       1,
     );
     expect(await runCli(["nodes", "install", "relative-dir"], io, store)).toBe(
-      1,
+      2,
     );
     expect(await runCli(["nodes", "uninstall", "../escape"], io, store)).toBe(
       1,
@@ -485,7 +485,7 @@ connections: []
     expect(verIo.stdoutLines[0]).toMatch(/^notch \d+\.\d+\.\d+/);
 
     const offlineIo = createTestIo();
-    expect(await runCli(["workflow"], offlineIo.io, store)).toBe(1);
+    expect(await runCli(["workflow"], offlineIo.io, store)).toBe(3);
     expect(offlineIo.stderrLines[0]).toContain("daemon is not running");
   });
 
@@ -777,7 +777,7 @@ runs:
     );
 
     const { io, stderrLines } = createTestIo();
-    expect(await runCli(["nodes", "install", installedDir], io, store)).toBe(1);
+    expect(await runCli(["nodes", "install", installedDir], io, store)).toBe(2);
     expect(stderrLines[0]).toContain("overlap");
     expect(await Bun.file(join(installedDir, "action.yaml")).exists()).toBe(
       true,
@@ -909,5 +909,94 @@ connections: []
     } finally {
       await daemon.stop();
     }
+  });
+
+  it("notch validate never imports node code, supports schema/nodes info --json, and rejects shadowing without --replace (T-401, T-402)", async () => {
+    const store = new RegistryStore(notchHome);
+    const sideEffectMarker = join(tempRoot, "imported-side-effect.txt");
+    await writeFixtureNode(
+      store.customNodesDir,
+      "sideEffectNode",
+      `apiVersion: 1
+name: sideEffectNode
+version: 1.0.0
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params: {}
+runs:
+  main: code/index.ts
+`,
+      `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(sideEffectMarker)}, "IMPORTED");
+export default { async run(ctx) { return [...ctx.input()]; } };
+`,
+    );
+
+    const wfPath = join(tempRoot, "validate-only.yaml");
+    await Bun.write(
+      wfPath,
+      `notch: 1
+name: validate-only
+nodes:
+  - name: Start
+    type: manual
+  - name: Side
+    type: sideEffectNode
+connections:
+  - from: Start
+    to: Side
+`,
+    );
+
+    const valIo = createTestIo();
+    expect(await runCli(["validate", wfPath, "--json"], valIo.io, store)).toBe(
+      0,
+    );
+    const valJson = JSON.parse(valIo.stdoutLines.join("\n")) as {
+      v: number;
+      valid: boolean;
+    };
+    expect(valJson).toMatchObject({ v: 1, valid: true });
+    expect(await Bun.file(sideEffectMarker).exists()).toBe(false);
+
+    const schemaIo = createTestIo();
+    expect(await runCli(["schema", "workflow"], schemaIo.io, store)).toBe(0);
+    expect(JSON.parse(schemaIo.stdoutLines.join("\n")).title).toBe(
+      "Notch Workflow v1",
+    );
+
+    const infoIo = createTestIo();
+    expect(
+      await runCli(["nodes", "info", "set", "--json"], infoIo.io, store),
+    ).toBe(0);
+    expect(JSON.parse(infoIo.stdoutLines.join("\n")).v).toBe(1);
+
+    // Shadowing an official node ("set") without --replace is refused
+    const shadowSrc = join(tempRoot, "shadow-set");
+    await writeFixtureNode(
+      tempRoot,
+      "shadow-set",
+      `apiVersion: 1
+name: set
+version: 1.0.0
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params: {}
+runs:
+  main: code/index.ts
+`,
+      `export default { async run(ctx) { return [...ctx.input()]; } };`,
+    );
+    const shadowIo = createTestIo();
+    expect(
+      await runCli(["nodes", "install", shadowSrc], shadowIo.io, store),
+    ).toBe(2);
+    expect(shadowIo.stderrLines[0]).toContain("--replace");
   });
 });

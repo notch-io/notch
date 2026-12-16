@@ -90,17 +90,23 @@ Run CLI commands via `notch` (or `bun run packages/cli/src/index.ts` in the repo
 
 | Command | Purpose |
 | :--- | :--- |
-| `notch run <abs-workflow.yaml> [--node <name>]` | Compile and run once (or isolate `--node`), printing human-readable output |
+| `notch validate <abs-workflow.yaml> [--json]` | Compile-check without executing or importing node code (exit 0 ok, 2 invalid) |
+| `notch schema <workflow \| action>` | Print JSON Schema for `workflow.yaml` or `action.yaml` v1 |
+| `notch run <abs-workflow.yaml> [--from <node>] [--input <abs.json>] [--timeout <ms>]` | Compile and run once (exit 0 ok, 1 run failed, 2 invalid) |
 | `notch workflow add <abs-workflow.yaml>` | Validate, save to `~/.notch/registry.json`, and hot-reload running daemon |
 | `notch workflow remove <name-or-abs-path>` | Unregister workflow and hot-reload running daemon |
-| `notch workflow [status \| info <name>]` | Inspect workflows loaded on the running daemon |
-| `notch serve [--port 5679] [--concurrency 10]` | Start `127.0.0.1` daemon for webhooks, schedules, and bounded runs |
-| `notch logs <name-or-abs-log-path> [--lines 50]` | Tail secret-redacted plain-text `.log` output |
+| `notch workflow [status \| info <name>]` | Inspect workflows loaded on the running daemon (exit 3 if offline) |
+| `notch serve [--host 127.0.0.1] [--port 5679] [--concurrency 10]` | Start split control + webhook daemon |
+| `notch stop` | Gracefully drain and stop the running daemon on any OS |
+| `notch runs [--workflow <name>] [--status <status>] [--json]` | Query run journal (`runs show <id>` for details) |
+| `notch logs <name-or-abs-log-path> [--lines 50] [--json]` | Tail secret-redacted log output |
+| `notch doctor [--json]` | Check home permissions, broken nodes, and daemon health |
 | `notch nodes list` | List installed official and custom nodes |
-| `notch nodes info <name>` | Inspect a node's `action.yaml` inputs, outputs, and params |
-| `notch nodes install [--ref <ref>]` | Download & install the official `notch-io/nodes` pack into `~/.notch/nodes/` |
-| `notch nodes install <abs-node-dir>` | Validate and copy a local custom node into `~/.notch/custom-nodes/` |
-| `notch nodes update [--ref <ref>]` | Refresh the official `notch-io/nodes` pack in `~/.notch/nodes/` |
+| `notch nodes info <name> [--json]` | Inspect a node's `action.yaml` inputs, outputs, and params |
+| `notch nodes types <abs-node-dir>` | Write standalone `notch-node.d.ts` for custom node authoring |
+| `notch nodes install [--ref <ref>] [--sha256 <hex>]` | Download & verify official `notch-io/nodes` pack into `~/.notch/nodes/` |
+| `notch nodes install <abs-node-dir> [--replace]` | Validate and install a local custom node into `~/.notch/custom-nodes/` |
+| `notch nodes update [--ref <ref>] [--sha256 <hex>]` | Refresh the official `notch-io/nodes` pack |
 | `notch nodes uninstall [<custom-name>]` | Remove the official pack (no args) or a specific custom node (`<name>`) |
 
 ### Secrets (`~/.notch/secrets.yaml`)

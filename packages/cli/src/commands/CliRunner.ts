@@ -6,7 +6,7 @@
  */
 
 import {
-  cp,
+  lstat,
   mkdir,
   readdir,
   realpath,
@@ -15,17 +15,23 @@ import {
   stat,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   buildSecretList,
+  gcUnusedNodeHashes,
   NodeRegistry,
   queryJournalRuns,
   redactLogValue,
   redactText,
   WorkflowExecutor,
 } from "@notch/core";
-import { nodeApiDts } from "@notch/node-api";
-import { compileWorkflowFromFile } from "@notch/workflow";
+import { type Item, nodeApiDts } from "@notch/node-api";
+import {
+  compileWorkflowFromFile,
+  generateActionJsonSchema,
+  generateWorkflowJsonSchema,
+  NotchDiagnosticError,
+} from "@notch/workflow";
 import cliPkg from "../../package.json";
 import { DaemonServer } from "../daemon/index.ts";
 import { RegistryStore } from "../registry/index.ts";
@@ -79,6 +85,12 @@ export async function runCli(
     switch (command) {
       case "run":
         return await handleRun(args.slice(1), io, store);
+      case "validate":
+        return await handleValidate(args.slice(1), io, store);
+      case "schema":
+        return handleSchema(args.slice(1), io);
+      case "doctor":
+        return await handleDoctor(args.slice(1), io, store);
       case "serve":
         return await handleServe(args.slice(1), io, store);
       case "stop":
@@ -115,9 +127,13 @@ async function createLoadedRegistry(
   store: RegistryStore,
 ): Promise<NodeRegistry> {
   const registry = new NodeRegistry();
-  for (const dir of [store.nodesDir, store.customNodesDir]) {
+  const lock = await store.loadNodesLock();
+  for (const [dir, entries] of [
+    [store.nodesDir, lock.official],
+    [store.customNodesDir, lock.custom],
+  ] as const) {
     if (await isDirectory(dir)) {
-      await registry.loadNodesDirectory(dir);
+      await registry.loadSchemasDirectory(dir, entries);
     }
   }
   return registry;
@@ -144,47 +160,276 @@ async function handleRun(
 ): Promise<number> {
   const workflowPath = args[0];
   if (!workflowPath) {
-    io.stderr("Usage: notch run <abs-workflow.yaml> [--node <name>]");
-    return 1;
+    io.stderr(
+      "Usage: notch run <abs-workflow.yaml> [--from <node>] [--input <abs-file.json>] [--timeout <ms>]",
+    );
+    return 2;
   }
   if (!isAbsolute(workflowPath)) {
     io.stderr(`Workflow path must be absolute: "${workflowPath}"`);
-    return 1;
+    return 2;
   }
 
-  const nodeFlagIdx = args.indexOf("--node");
-  const targetNode = nodeFlagIdx !== -1 ? args[nodeFlagIdx + 1] : undefined;
+  const fromIdx = args.indexOf("--from");
+  const legacyNodeIdx = args.indexOf("--node");
+  const targetNode =
+    fromIdx !== -1
+      ? args[fromIdx + 1]
+      : legacyNodeIdx !== -1
+        ? args[legacyNodeIdx + 1]
+        : undefined;
+
+  const inputIdx = args.indexOf("--input");
+  let initialData: Item[][] | undefined;
+  if (inputIdx !== -1) {
+    const inputPath = args[inputIdx + 1];
+    if (!inputPath || !isAbsolute(inputPath)) {
+      io.stderr(`--input path must be absolute: "${inputPath ?? ""}"`);
+      return 2;
+    }
+    const parsedInput = (await Bun.file(inputPath).json()) as unknown;
+    const arr = Array.isArray(parsedInput) ? parsedInput : [parsedInput];
+    initialData = [
+      arr.map((entry) =>
+        typeof entry === "object" && entry !== null && "json" in entry
+          ? (entry as Item)
+          : {
+              json:
+                typeof entry === "object" &&
+                entry !== null &&
+                !Array.isArray(entry)
+                  ? (entry as Item["json"])
+                  : { value: entry as Item["json"][string] },
+            },
+      ),
+    ];
+  }
+
+  const timeoutIdx = args.indexOf("--timeout");
+  const timeoutMs =
+    timeoutIdx !== -1 ? Number(args[timeoutIdx + 1]) : undefined;
+  if (
+    timeoutIdx !== -1 &&
+    (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0)
+  ) {
+    io.stderr("--timeout must be a positive number of milliseconds");
+    return 2;
+  }
 
   const registry = await createLoadedRegistry(store);
   const creds = await store.loadSecrets();
   const secretList = buildSecretList(process.env, creds);
-  const compiled = await compileWorkflowFromFile(workflowPath, (type) =>
-    registry.getSchema(type),
-  );
-
-  const engine = new WorkflowExecutor(registry);
-  const result = await engine.run(compiled, {
-    creds,
-    homeDir: store.homeDir,
-    ...(targetNode !== undefined ? { startNode: targetNode } : {}),
-  });
-
-  if (!result.ok) {
-    io.stderr(
-      redactText(
-        `Workflow "${compiled.name}" failed at node "${result.error?.node ?? "unknown"}": ${result.error?.message ?? "Unknown error"}`,
-        secretList,
-      ),
+  let compiled;
+  try {
+    compiled = await compileWorkflowFromFile(workflowPath, (type) =>
+      registry.getSchema(type),
     );
-    return 1;
+  } catch (err) {
+    io.stderr(err instanceof Error ? err.message : String(err));
+    return 2;
   }
 
-  const items = result.outputs.flat();
-  io.stdout(
-    `Workflow "${compiled.name}" completed (${result.executedNodes.length} node(s), ${items.length} output item(s)).`,
+  const controller = new AbortController();
+  const onSigInt = () => controller.abort();
+  process.once("SIGINT", onSigInt);
+  const signal =
+    timeoutMs !== undefined
+      ? AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)])
+      : controller.signal;
+
+  try {
+    const engine = new WorkflowExecutor(registry);
+    const result = await engine.run(compiled, {
+      creds,
+      homeDir: store.homeDir,
+      abortSignal: signal,
+      ...(targetNode !== undefined ? { startNode: targetNode } : {}),
+      ...(initialData !== undefined ? { initialData } : {}),
+    });
+
+    if (!result.ok) {
+      io.stderr(
+        redactText(
+          `Workflow "${compiled.name}" failed at node "${result.error?.node ?? "unknown"}": ${result.error?.message ?? "Unknown error"}`,
+          secretList,
+        ),
+      );
+      return 1;
+    }
+
+    const items = result.outputs.flat();
+    io.stdout(
+      `Workflow "${compiled.name}" completed (${result.executedNodes.length} node(s), ${items.length} output item(s)).`,
+    );
+    for (const item of items) {
+      io.stdout(JSON.stringify(redactLogValue(item.json, secretList), null, 2));
+    }
+    return 0;
+  } finally {
+    process.off("SIGINT", onSigInt);
+  }
+}
+
+async function handleValidate(
+  args: readonly string[],
+  io: ICliIo,
+  store: RegistryStore,
+): Promise<number> {
+  const jsonFlag = args.includes("--json");
+  const workflowPath = args.find((a) => !a.startsWith("--"));
+  if (!workflowPath) {
+    io.stderr("Usage: notch validate <abs-workflow.yaml> [--json]");
+    return 2;
+  }
+  if (!isAbsolute(workflowPath)) {
+    const msg = `Workflow path must be absolute: "${workflowPath}"`;
+    if (jsonFlag) {
+      io.stdout(
+        JSON.stringify({
+          v: 1,
+          valid: false,
+          errors: [{ code: "WF_RELATIVE_PATH", message: msg }],
+        }),
+      );
+    } else {
+      io.stderr(msg);
+    }
+    return 2;
+  }
+
+  const registry = await createLoadedRegistry(store);
+  try {
+    const compiled = await compileWorkflowFromFile(workflowPath, (t) =>
+      registry.getSchema(t),
+    );
+    if (jsonFlag) {
+      io.stdout(
+        JSON.stringify({
+          v: 1,
+          valid: true,
+          workflow: compiled.name,
+          nodes: compiled.nodes.size,
+          startNodes: compiled.startNodes,
+        }),
+      );
+    } else {
+      io.stdout(
+        `Valid workflow "${compiled.name}" (${compiled.nodes.size} node(s)).`,
+      );
+    }
+    return 0;
+  } catch (err) {
+    if (err instanceof NotchDiagnosticError) {
+      if (jsonFlag) {
+        io.stdout(
+          JSON.stringify({
+            v: 1,
+            valid: false,
+            errors: err.errors,
+          }),
+        );
+      } else {
+        io.stderr(err.message);
+      }
+      return 2;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    if (jsonFlag) {
+      io.stdout(
+        JSON.stringify({
+          v: 1,
+          valid: false,
+          errors: [{ code: "WF_VALIDATION_ERROR", message: msg }],
+        }),
+      );
+    } else {
+      io.stderr(msg);
+    }
+    return 2;
+  }
+}
+
+function handleSchema(args: readonly string[], io: ICliIo): number {
+  const target = args[0];
+  if (target === "workflow") {
+    io.stdout(JSON.stringify(generateWorkflowJsonSchema(), null, 2));
+    return 0;
+  }
+  if (target === "action") {
+    io.stdout(JSON.stringify(generateActionJsonSchema(), null, 2));
+    return 0;
+  }
+  io.stderr("Usage: notch schema <workflow | action>");
+  return 2;
+}
+
+async function handleDoctor(
+  args: readonly string[],
+  io: ICliIo,
+  store: RegistryStore,
+): Promise<number> {
+  const jsonFlag = args.includes("--json");
+  const warnings: string[] = [];
+  const checks: Record<string, unknown> = { homeDir: store.homeDir };
+
+  if (process.platform !== "win32") {
+    for (const [label, p, expectedMax] of [
+      ["homeDir", store.homeDir, 0o700],
+      ["secretsPath", store.secretsPath, 0o600],
+    ] as const) {
+      try {
+        const st = await stat(p);
+        const mode = st.mode & 0o777;
+        if ((mode & ~expectedMax) !== 0) {
+          warnings.push(
+            `${label} (${p}) has permissive mode ${mode.toString(8)}; expected <= ${expectedMax.toString(8)}`,
+          );
+        }
+      } catch {
+        // Absent is ok
+      }
+    }
+  }
+
+  const registry = await createLoadedRegistry(store);
+  const broken = [...registry.getBrokenNodes().entries()].map(
+    ([name, error]) => ({ name, error }),
   );
-  for (const item of items) {
-    io.stdout(JSON.stringify(redactLogValue(item.json, secretList), null, 2));
+  if (broken.length > 0) {
+    warnings.push(`${broken.length} broken node(s) isolated`);
+  }
+
+  const daemonInfo = await readDaemonInfo(store);
+  let daemonAlive = false;
+  if (daemonInfo) {
+    const cPort = daemonInfo.controlPort ?? daemonInfo.port!;
+    try {
+      const res = await fetch(`http://127.0.0.1:${cPort}/_notch/status`, {
+        headers: { authorization: `Bearer ${daemonInfo.token}` },
+        signal: AbortSignal.timeout(1000),
+      });
+      daemonAlive = res.ok;
+    } catch {
+      daemonAlive = false;
+    }
+  }
+
+  checks.loadedNodes = registry.listSchemas().length;
+  checks.brokenNodes = broken;
+  checks.daemonRunning = daemonAlive;
+  checks.warnings = warnings;
+
+  if (jsonFlag) {
+    io.stdout(
+      JSON.stringify({ v: 1, ok: warnings.length === 0, ...checks }, null, 2),
+    );
+  } else {
+    io.stdout(`Notch home: ${store.homeDir}`);
+    io.stdout(`Loaded nodes: ${registry.listSchemas().length}`);
+    io.stdout(`Daemon running: ${daemonAlive ? "yes" : "no"}`);
+    for (const w of warnings) {
+      io.stdout(`  WARN: ${w}`);
+    }
   }
   return 0;
 }
@@ -512,29 +757,87 @@ async function handleLogs(
   return 0;
 }
 
+async function hashAndCopyNodeDir(
+  sourceDir: string,
+  targetDir: string,
+): Promise<string> {
+  const hasher = new Bun.CryptoHasher("sha256");
+  const files: string[] = [];
+
+  const walk = async (dir: string): Promise<void> => {
+    const entries = (await readdir(dir)).sort();
+    for (const name of entries) {
+      if (name === ".git" || name === "node_modules") continue;
+      const full = join(dir, name);
+      const st = await lstat(full);
+      if (st.isSymbolicLink()) {
+        throw new Error(
+          `Refusing to install node containing symlink "${relative(sourceDir, full)}"`,
+        );
+      }
+      if (st.isDirectory()) {
+        await walk(full);
+      } else if (st.isFile()) {
+        files.push(relative(sourceDir, full));
+      }
+    }
+  };
+
+  await walk(sourceDir);
+  files.sort();
+  await mkdir(targetDir, { recursive: true });
+
+  for (const rel of files) {
+    const srcFile = join(sourceDir, rel);
+    const dstFile = join(targetDir, rel);
+    const bytes = await Bun.file(srcFile).bytes();
+    hasher.update(rel);
+    hasher.update("\0");
+    hasher.update(bytes);
+    await mkdir(dirname(dstFile), { recursive: true });
+    await Bun.write(dstFile, bytes);
+  }
+
+  return hasher.digest("hex");
+}
+
 async function installLocalNode(
   sourceDir: string,
+  args: readonly string[],
   io: ICliIo,
   store: RegistryStore,
 ): Promise<number> {
   if (!isAbsolute(sourceDir)) {
     io.stderr(`Node directory path must be absolute: "${sourceDir}"`);
-    return 1;
+    return 2;
   }
 
+  const replaceFlag = args.includes("--replace");
   const validator = new NodeRegistry();
-  const loaded = await validator.loadNodeDirectory(sourceDir);
+  const loaded = await validator.loadSchemaDirectory(sourceDir);
   const nodeName = loaded.schema.name;
   if (!nodeNamePattern.test(nodeName)) {
     io.stderr(`Invalid node name "${nodeName}" in action.yaml`);
-    return 1;
+    return 2;
+  }
+
+  const lock = await store.loadNodesLock();
+  if (
+    !replaceFlag &&
+    (lock.official[nodeName] ||
+      (await isDirectory(join(store.nodesDir, nodeName))))
+  ) {
+    io.stderr(
+      `Refusing to shadow official node "${nodeName}"; pass --replace to override`,
+    );
+    return 2;
   }
 
   await mkdir(store.customNodesDir, { recursive: true });
   const resolvedSource = await realpath(sourceDir);
   const resolvedCustomNodesDir = await realpath(store.customNodesDir);
-  const targetDir = join(resolvedCustomNodesDir, nodeName);
-  const resolvedTarget = resolve(targetDir);
+  const nodeRootDir = join(resolvedCustomNodesDir, nodeName);
+  const resolvedNodeRoot = resolve(nodeRootDir);
 
   const isSameOrNested = (parent: string, child: string): boolean => {
     const rel = relative(parent, child);
@@ -542,35 +845,45 @@ async function installLocalNode(
   };
 
   if (
-    isSameOrNested(resolvedSource, resolvedTarget) ||
-    isSameOrNested(resolvedTarget, resolvedSource)
+    isSameOrNested(resolvedSource, resolvedNodeRoot) ||
+    isSameOrNested(resolvedNodeRoot, resolvedSource)
   ) {
     io.stderr(
-      `Refusing to install node from "${resolvedSource}" into "${resolvedTarget}": source and target overlap`,
+      `Refusing to install node from "${resolvedSource}" into "${resolvedNodeRoot}": source and target overlap`,
     );
-    return 1;
+    return 2;
   }
 
+  await mkdir(resolvedNodeRoot, { recursive: true });
   const tempTargetDir = join(
-    resolvedCustomNodesDir,
-    `.tmp-${nodeName}-${process.pid}-${Date.now()}`,
+    resolvedNodeRoot,
+    `.tmp-${process.pid}-${Date.now()}`,
   );
+  let contentHash = "";
   try {
-    await cp(resolvedSource, tempTargetDir, {
-      recursive: true,
-      dereference: true,
-    });
+    contentHash = await hashAndCopyNodeDir(resolvedSource, tempTargetDir);
     const postCheck = new NodeRegistry();
-    await postCheck.loadNodeDirectory(tempTargetDir);
-    await rm(resolvedTarget, { recursive: true, force: true });
-    await rename(tempTargetDir, resolvedTarget);
+    await postCheck.loadSchemaDirectory(tempTargetDir);
+    const finalDir = join(resolvedNodeRoot, contentHash);
+    if (await isDirectory(finalDir)) {
+      await rm(tempTargetDir, { recursive: true, force: true });
+    } else {
+      await rename(tempTargetDir, finalDir);
+    }
+    lock.custom[nodeName] = {
+      hash: contentHash,
+      version: loaded.schema.version ?? "1.0.0",
+      ...(replaceFlag ? { replace: true } : {}),
+    };
+    await store.saveNodesLock(lock);
+    await gcUnusedNodeHashes(resolvedCustomNodesDir, lock.custom);
   } finally {
     await rm(tempTargetDir, { recursive: true, force: true });
   }
 
   const reloaded = await notifyDaemonReload(store);
   io.stdout(
-    `Installed custom node "${nodeName}" into ${resolvedTarget}${reloaded ? " and reloaded daemon" : ""}.`,
+    `Installed custom node "${nodeName}" (${contentHash.slice(0, 12)}) into ${resolvedNodeRoot}${reloaded ? " and reloaded daemon" : ""}.`,
   );
   return 0;
 }
@@ -634,11 +947,14 @@ async function installOfficialNodes(
     archiveUrl = `https://github.com/${nodesRepo}/archive/refs/heads/${encodeURIComponent(ref)}.tar.gz`;
   }
 
+  const shaIdx = args.indexOf("--sha256");
+  const expectedSha =
+    shaIdx !== -1 ? args[shaIdx + 1]?.toLowerCase() : undefined;
+
   const stagingRoot = join(
     tmpdir(),
     `notch-nodes-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   );
-  const archivePath = join(stagingRoot, "nodes.tar.gz");
   const extractDir = join(stagingRoot, "extracted");
   await mkdir(extractDir, { recursive: true });
 
@@ -660,16 +976,35 @@ async function installOfficialNodes(
       archiveBytes = await res.arrayBuffer();
     }
 
-    await Bun.write(archivePath, archiveBytes);
+    if (expectedSha) {
+      const actualSha = new Bun.CryptoHasher("sha256")
+        .update(new Uint8Array(archiveBytes))
+        .digest("hex");
+      if (actualSha !== expectedSha) {
+        throw new Error(
+          `Archive SHA-256 mismatch: expected ${expectedSha}, got ${actualSha}`,
+        );
+      }
+    }
 
-    const proc = Bun.spawn(["tar", "-xzf", archivePath, "-C", extractDir], {
-      stdout: "ignore",
-      stderr: "pipe",
-    });
-    const exitCode = await proc.exited;
-    if (exitCode !== 0) {
-      const errText = await new Response(proc.stderr).text();
-      throw new Error(`Failed to extract node archive: ${errText.trim()}`);
+    const archive = new Bun.Archive(new Uint8Array(archiveBytes));
+    const entriesMap = await archive.files();
+    for (const [entryPath, fileObj] of entriesMap.entries()) {
+      if (
+        !entryPath ||
+        entryPath.startsWith("/") ||
+        entryPath.includes("\\") ||
+        entryPath.split("/").includes("..")
+      ) {
+        throw new Error(`Unsafe archive entry path rejected: "${entryPath}"`);
+      }
+      const dest = join(extractDir, entryPath);
+      const rel = relative(extractDir, dest);
+      if (rel.startsWith("..") || isAbsolute(rel)) {
+        throw new Error(`Archive entry escapes staging dir: "${entryPath}"`);
+      }
+      await mkdir(dirname(dest), { recursive: true });
+      await Bun.write(dest, fileObj);
     }
 
     const sourceNodesDir = await resolveExtractedNodesDir(extractDir);
@@ -681,29 +1016,43 @@ async function installOfficialNodes(
 
     const entries = await readdir(sourceNodesDir, { withFileTypes: true });
     const validator = new NodeRegistry();
+    const lock = await store.loadNodesLock();
     let count = 0;
 
+    await mkdir(store.nodesDir, { recursive: true });
+    const nextOfficial: Record<string, { hash: string; version: string }> = {};
+
     for (const entry of entries) {
-      if (!entry.isDirectory()) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) {
         continue;
       }
-      const loaded = await validator.loadNodeDirectory(
-        join(sourceNodesDir, entry.name),
-      );
+      const srcNodeDir = join(sourceNodesDir, entry.name);
+      const loaded = await validator.loadSchemaDirectory(srcNodeDir);
       if (loaded.schema.name !== entry.name) {
         throw new Error(
           `Node folder "${entry.name}" does not match action.yaml name "${loaded.schema.name}"`,
         );
       }
+      const nodeRoot = join(store.nodesDir, entry.name);
+      await mkdir(nodeRoot, { recursive: true });
+      const tmpDest = join(nodeRoot, `.tmp-${process.pid}-${Date.now()}`);
+      const contentHash = await hashAndCopyNodeDir(srcNodeDir, tmpDest);
+      const finalDest = join(nodeRoot, contentHash);
+      if (await isDirectory(finalDest)) {
+        await rm(tmpDest, { recursive: true, force: true });
+      } else {
+        await rename(tmpDest, finalDest);
+      }
+      nextOfficial[entry.name] = {
+        hash: contentHash,
+        version: loaded.schema.version ?? "1.0.0",
+      };
       count++;
     }
 
-    await mkdir(store.homeDir, { recursive: true });
-    await rm(store.nodesDir, { recursive: true, force: true });
-    await cp(sourceNodesDir, store.nodesDir, {
-      recursive: true,
-      dereference: true,
-    });
+    lock.official = nextOfficial;
+    await store.saveNodesLock(lock);
+    await gcUnusedNodeHashes(store.nodesDir, lock.official);
 
     const reloaded = await notifyDaemonReload(store);
     io.stdout(
@@ -722,7 +1071,7 @@ async function handleNodesInstall(
 ): Promise<number> {
   const first = args[0];
   if (first && !first.startsWith("--")) {
-    return await installLocalNode(first, io, store);
+    return await installLocalNode(first, args.slice(1), io, store);
   }
   return await installOfficialNodes(args, io, store, "Installed");
 }
@@ -809,15 +1158,20 @@ async function handleNodes(
   const registry = await createLoadedRegistry(store);
 
   if (sub === "info") {
-    const nodeType = args[1];
+    const jsonFlag = args.includes("--json");
+    const nodeType = args.slice(1).find((a) => !a.startsWith("--"));
     if (!nodeType) {
-      io.stderr("Usage: notch nodes info <node-name>");
-      return 1;
+      io.stderr("Usage: notch nodes info <node-name> [--json]");
+      return 2;
     }
     const schema = registry.getSchema(nodeType);
     if (!schema) {
       io.stderr(`Unknown node: "${nodeType}"`);
-      return 1;
+      return 2;
+    }
+    if (jsonFlag) {
+      io.stdout(JSON.stringify({ v: 1, schema }, null, 2));
+      return 0;
     }
     io.stdout(`${schema.name} (${schema.kind})`);
     if (schema.description) {
@@ -890,7 +1244,7 @@ async function handleWorkflow(
   const info = await readDaemonInfo(store);
   if (!info) {
     io.stderr("Notch daemon is not running. Start it with: notch serve");
-    return 1;
+    return 3;
   }
   const controlPort = info.controlPort ?? info.port!;
 
@@ -902,12 +1256,12 @@ async function handleWorkflow(
     });
     if (!res.ok) {
       io.stderr(`Daemon status request failed (HTTP ${res.status})`);
-      return 1;
+      return 3;
     }
     payload = (await res.json()) as IDaemonStatusPayload;
   } catch {
     io.stderr("Notch daemon is not running. Start it with: notch serve");
-    return 1;
+    return 3;
   }
 
   if (sub === "info") {

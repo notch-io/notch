@@ -12,6 +12,7 @@ import {
   atomicWrite,
   buildSecretList,
   ExecutionQueue,
+  gcUnusedNodeHashes,
   NodeRegistry,
   redactText,
   RunJournal,
@@ -284,11 +285,18 @@ export class DaemonServer {
 
   private async performReload(): Promise<number> {
     const nextRegistry = new NodeRegistry();
-    for (const dir of [this.store.nodesDir, this.store.customNodesDir]) {
+    const lock = await this.store.loadNodesLock();
+    await gcUnusedNodeHashes(this.store.nodesDir, lock.official);
+    await gcUnusedNodeHashes(this.store.customNodesDir, lock.custom);
+
+    for (const [dir, entries] of [
+      [this.store.nodesDir, lock.official],
+      [this.store.customNodesDir, lock.custom],
+    ] as const) {
       try {
         const info = await stat(dir);
         if (info.isDirectory()) {
-          await nextRegistry.loadNodesDirectory(dir);
+          await nextRegistry.loadSchemasDirectory(dir, entries);
         }
       } catch {
         // Directory does not exist yet
@@ -436,8 +444,10 @@ export class DaemonServer {
   ): Promise<void> {
     for (const compiledNode of workflow.nodes.values()) {
       if (compiledNode.schema.kind !== "trigger") continue;
-      const registered = this.registry.get(compiledNode.definition.type);
-      if (!registered?.implementation.start) continue;
+      const registered = await this.registry.resolve(
+        compiledNode.definition.type,
+      );
+      if (!registered?.implementation?.start) continue;
 
       const controller = new AbortController();
       const ctx = new TriggerContext({
@@ -716,8 +726,8 @@ export class DaemonServer {
       );
     }
 
-    const registered = this.registry.get(route.node.definition.type);
-    if (!registered?.implementation.handle) {
+    const registered = await this.registry.resolve(route.node.definition.type);
+    if (!registered?.implementation?.handle) {
       return Response.json(
         { ok: false, error: "Webhook implementation missing" },
         { status: 500 },

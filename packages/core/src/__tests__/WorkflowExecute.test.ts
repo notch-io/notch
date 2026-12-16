@@ -22,7 +22,7 @@ function createTestRegistry(): NodeRegistry {
 
   const routerSchema: IActionSchema = {
     name: "splitRouter",
-    kind: "router",
+    kind: "action",
     inputs: ["main"],
     outputs: ["high", "low"],
     params: {},
@@ -72,7 +72,6 @@ function createTestRegistry(): NodeRegistry {
     name: "merge",
     kind: "action",
     inputs: ["in0", "in1"],
-    requiredInputs: 1,
     outputs: ["main"],
     params: {},
     runs: { main: "code/index.ts" },
@@ -91,6 +90,7 @@ describe("WorkflowExecute", () => {
     const registry = createTestRegistry();
     const compiled = compileWorkflowDefinition(
       {
+        notch: 1,
         name: "branch-merge",
         nodes: [
           { name: "Start", type: "manual" },
@@ -164,6 +164,7 @@ describe("WorkflowExecute", () => {
 
     const okFlow = compileWorkflowDefinition(
       {
+        notch: 1,
         name: "retry-transient",
         nodes: [
           { name: "Start", type: "manual" },
@@ -185,6 +186,7 @@ describe("WorkflowExecute", () => {
     let hookCalled = false;
     const failFlow = compileWorkflowDefinition(
       {
+        notch: 1,
         name: "fail-fast-400",
         nodes: [
           { name: "Start", type: "manual" },
@@ -229,13 +231,14 @@ describe("WorkflowExecute", () => {
 
     const compiled = compileWorkflowDefinition(
       {
+        notch: 1,
         name: "error-routing",
         nodes: [
           { name: "Start", type: "manual" },
           {
             name: "Boom",
             type: "boom",
-            onError: "continueErrorOutput",
+            onError: "error",
           },
           { name: "HandleErr", type: "tag", params: { label: "dlq" } },
         ],
@@ -310,6 +313,7 @@ describe("WorkflowExecute", () => {
 
     const compiled = compileWorkflowDefinition(
       {
+        notch: 1,
         name: "deep-lineage",
         nodes: [
           { name: "A", type: "manual" },

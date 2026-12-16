@@ -120,7 +120,15 @@ export class WorkflowExecute {
   ): Promise<IWorkflowRunResult> {
     const runId = options.runId ?? crypto.randomUUID();
     const now = new Date().toISOString();
-    const env = options.env ?? process.env;
+    const rawEnv = options.env ?? process.env;
+    const env: Record<string, string | undefined> = {};
+    if (workflow.env) {
+      for (const key of workflow.env) {
+        if (rawEnv[key] !== undefined) {
+          env[key] = rawEnv[key];
+        }
+      }
+    }
     const creds = options.creds ?? {};
     const maxDepth = Math.max(1, options.maxSubWorkflowDepth ?? 10);
     const parentStack = options.workflowCallStack ?? [];
@@ -554,6 +562,7 @@ export class WorkflowExecute {
           ? { onSendResponse: runtime.onSendResponse }
           : {}),
         onExecuteSubWorkflow: runtime.onExecuteSubWorkflow,
+        expressionCache: workflow.parsedExpressions,
       });
 
       try {
@@ -592,8 +601,11 @@ export class WorkflowExecute {
       node: nodeName,
     };
 
-    const errorPolicy = compiled.definition.onError ?? "stopWorkflow";
-    if (errorPolicy === "continueRegularOutput") {
+    const errorPolicy = compiled.definition.onError ?? "stop";
+    if (
+      errorPolicy === "continue" ||
+      errorPolicy === ("continueRegularOutput" as string)
+    ) {
       const passThrough = executeData.main[0] ?? [];
       return {
         outputs: [passThrough],
@@ -601,7 +613,10 @@ export class WorkflowExecute {
       };
     }
 
-    if (errorPolicy === "continueErrorOutput") {
+    if (
+      errorPolicy === "error" ||
+      errorPolicy === ("continueErrorOutput" as string)
+    ) {
       const inputItems = executeData.main[0] ?? [{ json: {} }];
       const errorPortIndex = Math.max(1, compiled.outputs.length - 1);
       const outputs: INodeExecutionData[][] = Array.from(
@@ -767,8 +782,7 @@ export class WorkflowExecute {
           (port) => port !== null && port.length > 0,
         ).length;
 
-        const required = entry.node.schema.requiredInputs ?? 1;
-        if (populatedCount >= required) {
+        if (populatedCount >= 1) {
           entries.splice(i, 1);
           if (entries.length === 0) {
             waiting.delete(nodeName);

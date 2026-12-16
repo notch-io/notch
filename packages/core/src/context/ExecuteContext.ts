@@ -50,6 +50,8 @@ export interface IExecuteContextOptions {
     workflowPath: string,
     inputItems: INodeExecutionData[],
   ) => Promise<INodeExecutionData[]>;
+  /** Optional compiled AST cache from `ICompiledWorkflow`. */
+  expressionCache?: Map<string, unknown>;
 }
 
 /**
@@ -113,7 +115,11 @@ export class ExecuteContext implements IExecuteFunctions {
         ),
     };
 
-    const evaluated = evaluateParameterTree(raw, exprContext);
+    const evaluated = evaluateParameterTree(
+      raw,
+      exprContext,
+      this.options.expressionCache,
+    );
     return (evaluated === undefined ? fallbackValue : evaluated) as T;
   }
 

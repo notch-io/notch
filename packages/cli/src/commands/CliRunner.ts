@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { NodeRegistry, WorkflowExecute } from "@notch/core";
+import { nodeApiDts } from "@notch/node-api";
 import { compileWorkflowFromFile } from "@notch/workflow";
 import cliPkg from "../../package.json";
 import { DaemonServer } from "../daemon/index.ts";
@@ -588,6 +589,26 @@ async function handleNodes(
     return await handleNodesUninstall(args.slice(1), io, store);
   }
 
+  if (sub === "types") {
+    const targetDir = args[1];
+    if (!targetDir) {
+      io.stderr("Usage: notch nodes types <abs-node-dir>");
+      return 1;
+    }
+    if (!isAbsolute(targetDir)) {
+      io.stderr(`Node directory path must be absolute: "${targetDir}"`);
+      return 1;
+    }
+    if (!(await isDirectory(targetDir))) {
+      io.stderr(`Node directory does not exist: "${targetDir}"`);
+      return 1;
+    }
+    const dtsPath = join(targetDir, "notch-node.d.ts");
+    await Bun.write(dtsPath, nodeApiDts);
+    io.stdout(`Wrote ${dtsPath}`);
+    return 0;
+  }
+
   const registry = await createLoadedRegistry(store);
 
   if (sub === "info") {
@@ -605,8 +626,14 @@ async function handleNodes(
     if (schema.description) {
       io.stdout(`  ${schema.description}`);
     }
-    io.stdout(`  inputs: [${schema.inputs.join(", ")}]`);
-    io.stdout(`  outputs: [${schema.outputs.join(", ")}]`);
+    const formatPorts = (
+      ports: string[] | { fromParam: string; extra?: string[] },
+    ): string =>
+      Array.isArray(ports)
+        ? ports.join(", ")
+        : `fromParam:${ports.fromParam}${ports.extra?.length ? `, ${ports.extra.join(", ")}` : ""}`;
+    io.stdout(`  inputs: [${formatPorts(schema.inputs)}]`);
+    io.stdout(`  outputs: [${formatPorts(schema.outputs)}]`);
     for (const [paramName, param] of Object.entries(schema.params)) {
       io.stdout(
         `  param ${paramName}: ${param.type}${param.required ? " (required)" : ""}`,

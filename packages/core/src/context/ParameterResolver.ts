@@ -20,17 +20,18 @@ import {
 export function evaluateParameterTree(
   raw: unknown,
   exprContext: IExpressionContext,
+  cache?: Map<string, unknown>,
 ): unknown {
   if (typeof raw === "string") {
-    return evaluateExpression(raw, exprContext);
+    return evaluateExpression(raw, exprContext, cache);
   }
   if (Array.isArray(raw)) {
-    return raw.map((entry) => evaluateParameterTree(entry, exprContext));
+    return raw.map((entry) => evaluateParameterTree(entry, exprContext, cache));
   }
   if (typeof raw === "object" && raw !== null) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(raw)) {
-      out[k] = evaluateParameterTree(v, exprContext);
+      out[k] = evaluateParameterTree(v, exprContext, cache);
     }
     return out;
   }

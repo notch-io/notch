@@ -41,7 +41,9 @@ describe("@notch/cli", () => {
     await writeFixtureNode(
       nodesDir,
       "manual",
-      `name: manual
+      `apiVersion: 1
+name: manual
+version: 1.0.0
 description: Manual trigger fixture
 kind: trigger
 inputs: []
@@ -67,7 +69,9 @@ runs:
     await writeFixtureNode(
       nodesDir,
       "set",
-      `name: set
+      `apiVersion: 1
+name: set
+version: 1.0.0
 description: Set fields fixture
 kind: action
 inputs:
@@ -97,9 +101,11 @@ runs:
     await writeFixtureNode(
       nodesDir,
       "if",
-      `name: if
+      `apiVersion: 1
+name: if
+version: 1.0.0
 description: Conditional router fixture
-kind: router
+kind: action
 inputs:
   - main
 outputs:
@@ -130,7 +136,9 @@ runs:
     await writeFixtureNode(
       nodesDir,
       "webhook",
-      `name: webhook
+      `apiVersion: 1
+name: webhook
+version: 1.0.0
 description: Webhook fixture
 kind: webhook
 inputs: []
@@ -171,7 +179,8 @@ runs:
 
     await Bun.write(
       workflowPath,
-      `name: demo-flow
+      `notch: 1
+name: demo-flow
 log: ${logPath}
 nodes:
   - name: Start
@@ -219,7 +228,9 @@ connections:
     await writeFixtureNode(
       customSrcDir,
       "echoCustom",
-      `name: echoCustom
+      `apiVersion: 1
+name: echoCustom
+version: 1.0.0
 description: Custom echo node
 kind: action
 inputs:
@@ -320,7 +331,9 @@ runs:
     await writeFixtureNode(
       repoNodes,
       "pingNode",
-      `name: pingNode
+      `apiVersion: 1
+name: pingNode
+version: 1.0.0
 description: Ping node from archive
 kind: action
 inputs:
@@ -419,7 +432,8 @@ runs:
     const hookFlowPath = join(tempRoot, "hook.yaml");
     await Bun.write(
       hookFlowPath,
-      `name: hook-flow
+      `notch: 1
+name: hook-flow
 nodes:
   - name: Hook
     type: webhook
@@ -490,7 +504,8 @@ connections: []
     const secretLogPath = join(tempRoot, "secret-flow.log");
     await Bun.write(
       secretFlowPath,
-      `name: secret-flow
+      `notch: 1
+name: secret-flow
 log: ${secretLogPath}
 nodes:
   - name: Start
@@ -520,7 +535,9 @@ connections:
     await writeFixtureNode(
       nodesDir,
       "slowRespond",
-      `name: slowRespond
+      `apiVersion: 1
+name: slowRespond
+version: 1.0.0
 description: Delays and responds
 kind: action
 inputs:
@@ -550,7 +567,8 @@ runs:
     const slowFlowPath = join(tempRoot, "slow-hook.yaml");
     await Bun.write(
       slowFlowPath,
-      `name: slow-hook
+      `notch: 1
+name: slow-hook
 nodes:
   - name: Hook
     type: webhook
@@ -611,7 +629,9 @@ connections:
     await writeFixtureNode(
       nodesDir,
       "countStep",
-      `name: countStep
+      `apiVersion: 1
+name: countStep
+version: 1.0.0
 description: Counts executions
 kind: action
 inputs:
@@ -648,7 +668,8 @@ export default {
     const burstFlowPath = join(tempRoot, "burst.yaml");
     await Bun.write(
       burstFlowPath,
-      `name: burst-flow
+      `notch: 1
+name: burst-flow
 nodes:
   - name: Hook
     type: webhook
@@ -667,7 +688,8 @@ connections:
     const failFlowPath = join(tempRoot, "fail-resp.yaml");
     await Bun.write(
       failFlowPath,
-      `name: fail-resp
+      `notch: 1
+name: fail-resp
 nodes:
   - name: Hook
     type: webhook
@@ -740,7 +762,9 @@ connections:
     await writeFixtureNode(
       store.customNodesDir,
       "selfNode",
-      `name: selfNode
+      `apiVersion: 1
+name: selfNode
+version: 1.0.0
 description: Self install test
 kind: action
 inputs:
@@ -760,5 +784,29 @@ runs:
     expect(await Bun.file(join(installedDir, "action.yaml")).exists()).toBe(
       true,
     );
+  });
+
+  it("writes standalone notch-node.d.ts via notch nodes types (T-105)", async () => {
+    const store = new RegistryStore(notchHome);
+    const nodeDir = join(tempRoot, "my-v1-node");
+    await mkdir(join(nodeDir, "code"), { recursive: true });
+    await Bun.write(
+      join(nodeDir, "code/index.ts"),
+      `import type { Node } from "../notch-node.d.ts";
+const node: Node = {
+  async run(ctx) {
+    return [...ctx.input()];
+  },
+};
+export default node;
+`,
+    );
+
+    const { io, stdoutLines } = createTestIo();
+    expect(await runCli(["nodes", "types", nodeDir], io, store)).toBe(0);
+    expect(stdoutLines[0]).toContain("notch-node.d.ts");
+    const dts = await Bun.file(join(nodeDir, "notch-node.d.ts")).text();
+    expect(dts).toContain("NODE_API_VERSION = 1");
+    expect(dts).toContain("export interface RunContext");
   });
 });

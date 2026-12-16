@@ -76,16 +76,12 @@ export class ExecuteContext implements IExecuteFunctions {
       return fallbackValue as T;
     }
 
-    if (typeof raw !== "string") {
-      return raw as T;
-    }
-
     const inputItems = this.getInputData(0);
     const currentItem: INodeExecutionData = inputItems[itemIndex] ?? {
       json: {},
     };
 
-    const evaluated = evaluateExpression(raw, {
+    const exprContext = {
       json: currentItem.json,
       item: currentItem,
       runId: this.options.runId,
@@ -115,8 +111,26 @@ export class ExecuteContext implements IExecuteFunctions {
             },
           },
         ),
-    });
+    };
 
+    const resolveValue = (val: unknown): unknown => {
+      if (typeof val === "string") {
+        return evaluateExpression(val, exprContext);
+      }
+      if (Array.isArray(val)) {
+        return val.map((entry) => resolveValue(entry));
+      }
+      if (typeof val === "object" && val !== null) {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(val)) {
+          out[k] = resolveValue(v);
+        }
+        return out;
+      }
+      return val;
+    };
+
+    const evaluated = resolveValue(raw);
     return (evaluated === undefined ? fallbackValue : evaluated) as T;
   }
 

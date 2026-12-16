@@ -39,6 +39,13 @@ export class NodeRegistry {
   }
 
   /**
+   * Clears all registered nodes from memory.
+   */
+  clear(): void {
+    this.nodes.clear();
+  }
+
+  /**
    * Loads and registers a single self-contained node folder (`action.yaml` + `runs.main`).
    *
    * @param nodeDirPath - Absolute path to the node directory.

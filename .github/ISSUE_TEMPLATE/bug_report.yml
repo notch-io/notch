@@ -1,0 +1,26 @@
+name: Bug Report
+description: Report a bug in Notch's engine, CLI, or built-in nodes
+title: "[bug]: "
+labels:
+  - bug
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: input
+    id: bun-version
+    attributes:
+      label: Bun version
+      placeholder: "e.g. 1.4.4"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Workflow YAML & log / error output
+      description: Paste a minimal workflow YAML (redact any secrets) and the diagnostic or .log output.
+      render: yaml

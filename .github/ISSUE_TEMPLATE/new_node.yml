@@ -1,0 +1,31 @@
+name: New Node Proposal
+description: Propose a new built-in primitive node for @notch/nodes-base
+title: "[node]: "
+labels:
+  - enhancement
+body:
+  - type: input
+    id: node-name
+    attributes:
+      label: Node name (camelCase)
+      placeholder: "e.g. dateTime"
+    validations:
+      required: true
+  - type: dropdown
+    id: node-kind
+    attributes:
+      label: Node kind
+      options:
+        - action
+        - router
+        - webhook
+        - trigger
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Parameters, inputs/outputs, and use case
+      description: Describe what the node does and confirm it uses Bun built-ins without external npm dependencies.
+    validations:
+      required: true

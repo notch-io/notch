@@ -4,6 +4,28 @@ set -eu
 REPO_URL="https://github.com/notch-io/notch.git"
 CLONE_DIR="${NOTCH_SRC_DIR:-$PWD/notch}"
 BIN_DIR="${PREFIX:-$HOME/.local}/bin"
+VERSION="${NOTCH_VERSION:-}"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then
+        echo "Error: --version requires a tag (e.g. --version v0.1.0)" >&2
+        exit 1
+      fi
+      VERSION="$2"
+      shift 2
+      ;;
+    --version=*)
+      VERSION="${1#--version=}"
+      shift
+      ;;
+    *)
+      VERSION="$1"
+      shift
+      ;;
+  esac
+done
 
 if ! command -v git >/dev/null 2>&1; then
   if command -v pkg >/dev/null 2>&1; then
@@ -32,9 +54,13 @@ if [ -d "$CLONE_DIR" ]; then
   exit 1
 fi
 
-TAG="${NOTCH_VERSION:-}"
-if [ -z "$TAG" ]; then
+if [ -z "$VERSION" ] || [ "$VERSION" = "latest" ]; then
   TAG="$(git ls-remote --tags --refs --sort=-v:refname "$REPO_URL" | head -n 1 | sed 's|.*refs/tags/||')"
+else
+  case "$VERSION" in
+    v*) TAG="$VERSION" ;;
+    *) TAG="v${VERSION}" ;;
+  esac
 fi
 
 if [ -z "$TAG" ]; then

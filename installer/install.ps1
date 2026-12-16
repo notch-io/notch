@@ -1,6 +1,18 @@
 param(
-  [string]$Version = $(if ($env:NOTCH_VERSION) { $env:NOTCH_VERSION } else { "latest" })
+  [string]$Version = $(if ($env:NOTCH_VERSION) { $env:NOTCH_VERSION } else { "latest" }),
+  [Parameter(ValueFromRemainingArguments = $true)]
+  [string[]]$RemainingArgs
 )
+
+for ($i = 0; $i -lt $RemainingArgs.Count; $i++) {
+  $arg = $RemainingArgs[$i]
+  if ($arg -eq "--version" -and ($i + 1) -lt $RemainingArgs.Count) {
+    $Version = $RemainingArgs[$i + 1]
+    $i++
+  } elseif ($arg -like "--version=*") {
+    $Version = $arg.Substring(10)
+  }
+}
 
 $ErrorActionPreference = "Stop"
 

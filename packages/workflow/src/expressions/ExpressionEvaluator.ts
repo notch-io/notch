@@ -63,7 +63,15 @@ type AstNode =
   | { kind: "binary"; op: string; left: AstNode; right: AstNode }
   | { kind: "ternary"; test: AstNode; consequent: AstNode; alternate: AstNode };
 
-const blockedPropertyNames = new Set(["__proto__", "constructor", "prototype"]);
+const blockedPropertyNames = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+]);
 
 const maxExpressionLength = 8192;
 
@@ -213,7 +221,16 @@ export function evaluateExpression(
   const tokens = tokenize(source);
   const parser = new ExpressionParser(tokens);
   const ast = parser.parse();
-  return evaluateAst(ast, context);
+  const result = evaluateAst(ast, context);
+  if (
+    typeof result === "function" ||
+    (typeof result === "object" &&
+      result !== null &&
+      (globalNamespaceTag.has(result) || nodeAccessorBrand.has(result)))
+  ) {
+    throw new Error("Expression cannot return a function or internal accessor");
+  }
+  return result;
 }
 
 function tokenize(source: string): Token[] {
@@ -618,48 +635,181 @@ class ExpressionParser {
   }
 }
 
-const safeGlobals: Record<string, unknown> = {
-  Math: {
-    abs: Math.abs,
-    ceil: Math.ceil,
-    floor: Math.floor,
-    max: Math.max,
-    min: Math.min,
-    round: Math.round,
-  },
-  JSON: {
-    stringify: JSON.stringify,
-    parse: JSON.parse,
-  },
-  Object: {
-    keys: (obj: object) => Object.keys(obj),
-    values: (obj: object) => Object.values(obj),
-  },
-  Date: {
-    now: () => Date.now(),
-  },
-  Number: (v: unknown) => Number(v),
-  String: (v: unknown) => String(v),
-  Boolean: (v: unknown) => Boolean(v),
-  Array: {
-    isArray: Array.isArray,
-  },
-};
+type GlobalMethodTable = Record<string, (...args: unknown[]) => unknown>;
 
-const safeStringMethods = new Set([
-  "trim",
-  "toLowerCase",
-  "toUpperCase",
-  "includes",
-  "startsWith",
-  "endsWith",
-  "slice",
-  "split",
-  "replace",
-  "replaceAll",
-]);
+const safeGlobalNamespaces: Record<string, GlobalMethodTable> = Object.assign(
+  Object.create(null) as Record<string, GlobalMethodTable>,
+  {
+    Math: Object.assign(Object.create(null) as GlobalMethodTable, {
+      abs: (x: unknown) => Math.abs(Number(x)),
+      ceil: (x: unknown) => Math.ceil(Number(x)),
+      floor: (x: unknown) => Math.floor(Number(x)),
+      max: (...args: unknown[]) => Math.max(...args.map(Number)),
+      min: (...args: unknown[]) => Math.min(...args.map(Number)),
+      round: (x: unknown) => Math.round(Number(x)),
+    }),
+    JSON: Object.assign(Object.create(null) as GlobalMethodTable, {
+      stringify: (v: unknown, ...rest: unknown[]) =>
+        JSON.stringify(
+          v,
+          rest[0] as Parameters<typeof JSON.stringify>[1],
+          rest[1] as Parameters<typeof JSON.stringify>[2],
+        ),
+      parse: (v: unknown) => JSON.parse(String(v)),
+    }),
+    Object: Object.assign(Object.create(null) as GlobalMethodTable, {
+      keys: (obj: unknown) =>
+        obj !== null && typeof obj === "object" ? Object.keys(obj) : [],
+      values: (obj: unknown) =>
+        obj !== null && typeof obj === "object" ? Object.values(obj) : [],
+    }),
+    Date: Object.assign(Object.create(null) as GlobalMethodTable, {
+      now: () => Date.now(),
+    }),
+    Array: Object.assign(Object.create(null) as GlobalMethodTable, {
+      isArray: (v: unknown) => Array.isArray(v),
+    }),
+  },
+);
 
-const safeArrayMethods = new Set(["includes", "join", "slice"]);
+const safeGlobalFunctions: Record<string, (...args: unknown[]) => unknown> =
+  Object.assign(
+    Object.create(null) as Record<string, (...args: unknown[]) => unknown>,
+    {
+      Number: (v: unknown) => Number(v),
+      String: (v: unknown) => String(v),
+      Boolean: (v: unknown) => Boolean(v),
+    },
+  );
+
+interface INodeAccessor {
+  readonly item: unknown;
+  readonly first: () => unknown;
+  readonly last: () => unknown;
+  readonly all: () => unknown[];
+}
+
+const nodeAccessorBrand = new WeakSet<object>();
+const globalNamespaceTag = new WeakMap<object, GlobalMethodTable>();
+const globalNamespaceSentinels: Record<string, object> = Object.create(
+  null,
+) as Record<string, object>;
+for (const [nsName, table] of Object.entries(safeGlobalNamespaces)) {
+  const sentinel = Object.freeze(Object.create(null) as object);
+  globalNamespaceTag.set(sentinel, table);
+  globalNamespaceSentinels[nsName] = sentinel;
+}
+
+const safeStringMethods: Record<
+  string,
+  (receiver: string, ...args: unknown[]) => unknown
+> = Object.assign(
+  Object.create(null) as Record<
+    string,
+    (receiver: string, ...args: unknown[]) => unknown
+  >,
+  {
+    trim: (s: string) => s.trim(),
+    toLowerCase: (s: string) => s.toLowerCase(),
+    toUpperCase: (s: string) => s.toUpperCase(),
+    includes: (s: string, search: unknown, pos?: unknown) =>
+      s.includes(String(search), pos !== undefined ? Number(pos) : undefined),
+    startsWith: (s: string, search: unknown, pos?: unknown) =>
+      s.startsWith(String(search), pos !== undefined ? Number(pos) : undefined),
+    endsWith: (s: string, search: unknown, len?: unknown) =>
+      s.endsWith(String(search), len !== undefined ? Number(len) : undefined),
+    slice: (s: string, start?: unknown, end?: unknown) =>
+      s.slice(
+        start !== undefined ? Number(start) : undefined,
+        end !== undefined ? Number(end) : undefined,
+      ),
+    split: (s: string, sep?: unknown, limit?: unknown) =>
+      s.split(
+        sep !== undefined ? String(sep) : "",
+        limit !== undefined ? Number(limit) : undefined,
+      ),
+    replace: (s: string, search: unknown, rep: unknown) =>
+      s.replace(String(search), String(rep)),
+    replaceAll: (s: string, search: unknown, rep: unknown) =>
+      s.replaceAll(String(search), String(rep)),
+  },
+);
+
+const safeArrayMethods: Record<
+  string,
+  (receiver: unknown[], ...args: unknown[]) => unknown
+> = Object.assign(
+  Object.create(null) as Record<
+    string,
+    (receiver: unknown[], ...args: unknown[]) => unknown
+  >,
+  {
+    includes: (arr: unknown[], item: unknown, fromIndex?: unknown) =>
+      arr.includes(
+        item,
+        fromIndex !== undefined ? Number(fromIndex) : undefined,
+      ),
+    join: (arr: unknown[], sep?: unknown) =>
+      arr.join(sep !== undefined ? String(sep) : undefined),
+    slice: (arr: unknown[], start?: unknown, end?: unknown) =>
+      arr.slice(
+        start !== undefined ? Number(start) : undefined,
+        end !== undefined ? Number(end) : undefined,
+      ),
+  },
+);
+
+function readOwnProperty(target: unknown, key: string | number): unknown {
+  if (typeof key === "string" && blockedPropertyNames.has(key)) {
+    throw new Error(`Blocked property access "${key}"`);
+  }
+
+  if (typeof target === "string") {
+    if (key === "length") return target.length;
+    const idx =
+      typeof key === "number" ? key : /^\d+$/.test(key) ? Number(key) : -1;
+    if (Number.isInteger(idx) && idx >= 0 && idx < target.length) {
+      return target[idx];
+    }
+    return undefined;
+  }
+
+  if (Array.isArray(target)) {
+    if (key === "length") return target.length;
+    const idx =
+      typeof key === "number" ? key : /^\d+$/.test(key) ? Number(key) : -1;
+    if (
+      Number.isInteger(idx) &&
+      idx >= 0 &&
+      idx < target.length &&
+      Object.hasOwn(target, idx)
+    ) {
+      return target[idx];
+    }
+    return undefined;
+  }
+
+  if (typeof target === "object" && target !== null) {
+    if (globalNamespaceTag.has(target)) {
+      throw new Error(`Cannot read property "${String(key)}" as a value`);
+    }
+    const propKey = String(key);
+    if (nodeAccessorBrand.has(target)) {
+      if (propKey !== "item") {
+        throw new Error(
+          `Cannot read node accessor property "${propKey}" as a value`,
+        );
+      }
+      return (target as INodeAccessor).item;
+    }
+    if (!Object.hasOwn(target, propKey)) {
+      return undefined;
+    }
+    return (target as Record<string, unknown>)[propKey];
+  }
+
+  return undefined;
+}
 
 function evaluateAst(node: AstNode, ctx: IExpressionContext): unknown {
   switch (node.kind) {
@@ -678,7 +828,12 @@ function evaluateAst(node: AstNode, ctx: IExpressionContext): unknown {
         if (blockedPropertyNames.has(entry.key)) {
           throw new Error(`Blocked property name "${entry.key}"`);
         }
-        obj[entry.key] = evaluateAst(entry.value, ctx);
+        Object.defineProperty(obj, entry.key, {
+          value: evaluateAst(entry.value, ctx),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
       }
       return obj;
     }
@@ -696,12 +851,20 @@ function evaluateAst(node: AstNode, ctx: IExpressionContext): unknown {
           `Cannot read property "${node.property}" of ${String(target)}`,
         );
       }
-      return (target as Record<string, unknown>)[node.property];
+      return readOwnProperty(target, node.property);
     }
 
     case "index": {
       const target = evaluateAst(node.object, ctx);
       const key = evaluateAst(node.index, ctx);
+      if (typeof key !== "string" && typeof key !== "number") {
+        throw new Error(
+          `Index key must be a string or number, got ${typeof key}`,
+        );
+      }
+      if (typeof key === "number" && !Number.isFinite(key)) {
+        throw new Error("Index key must be a finite number");
+      }
       if (typeof key === "string" && blockedPropertyNames.has(key)) {
         throw new Error(`Blocked property access "${key}"`);
       }
@@ -711,7 +874,7 @@ function evaluateAst(node: AstNode, ctx: IExpressionContext): unknown {
         }
         throw new Error(`Cannot index ${String(target)}`);
       }
-      return (target as Record<string, unknown>)[String(key)];
+      return readOwnProperty(target, key);
     }
 
     case "call":
@@ -749,11 +912,9 @@ function resolveIdentifier(name: string, ctx: IExpressionContext): unknown {
     case "$creds":
     case "$secrets":
       return ctx.creds;
-    case "$":
-      return (nodeName: unknown) => createNodeAccessor(String(nodeName), ctx);
     default:
-      if (name in safeGlobals) {
-        return safeGlobals[name];
+      if (Object.hasOwn(globalNamespaceSentinels, name)) {
+        return globalNamespaceSentinels[name];
       }
       return undefined;
   }
@@ -762,16 +923,18 @@ function resolveIdentifier(name: string, ctx: IExpressionContext): unknown {
 function createNodeAccessor(
   nodeName: string,
   ctx: IExpressionContext,
-): Record<string, unknown> {
+): INodeAccessor {
   const items = ctx.getNodeOutput(nodeName);
-  const paired = ctx.getPairedItem?.(nodeName) ?? items?.[0];
-  return {
+  const paired = ctx.getPairedItem?.(nodeName);
+  const accessor: INodeAccessor = {
     item: paired,
     first: () => items?.[0],
     last: () =>
       items && items.length > 0 ? items[items.length - 1] : undefined,
     all: () => items ?? [],
   };
+  nodeAccessorBrand.add(accessor);
+  return accessor;
 }
 
 function evaluateCall(
@@ -780,6 +943,19 @@ function evaluateCall(
   ctx: IExpressionContext,
 ): unknown {
   const args = argNodes.map((arg) => evaluateAst(arg, ctx));
+
+  if (callee.kind === "ident") {
+    if (callee.name === "$") {
+      if (args.length === 0) {
+        throw new Error("$() requires a node name argument");
+      }
+      return createNodeAccessor(String(args[0]), ctx);
+    }
+    if (Object.hasOwn(safeGlobalFunctions, callee.name)) {
+      return safeGlobalFunctions[callee.name]!(...args);
+    }
+    throw new Error(`"${callee.name}" is not a callable function`);
+  }
 
   if (callee.kind === "member") {
     if (blockedPropertyNames.has(callee.property)) {
@@ -796,37 +972,41 @@ function evaluateCall(
     }
 
     if (typeof receiver === "string") {
-      if (!safeStringMethods.has(callee.property)) {
+      if (!Object.hasOwn(safeStringMethods, callee.property)) {
         throw new Error(`String method "${callee.property}" is not allowed`);
       }
-      const fn = (receiver as unknown as Record<string, Function>)[
-        callee.property
-      ];
-      return fn?.apply(receiver, args);
+      return safeStringMethods[callee.property]!(receiver, ...args);
     }
 
     if (Array.isArray(receiver)) {
-      if (!safeArrayMethods.has(callee.property)) {
+      if (!Object.hasOwn(safeArrayMethods, callee.property)) {
         throw new Error(`Array method "${callee.property}" is not allowed`);
       }
-      const fn = (receiver as unknown as Record<string, Function>)[
-        callee.property
-      ];
-      return fn?.apply(receiver, args);
+      return safeArrayMethods[callee.property]!(receiver, ...args);
     }
 
-    const candidate = (receiver as Record<string, unknown>)[callee.property];
-    if (typeof candidate === "function") {
-      return candidate.apply(receiver, args);
+    if (typeof receiver === "object") {
+      const nsTable = globalNamespaceTag.get(receiver);
+      if (nsTable) {
+        if (!Object.hasOwn(nsTable, callee.property)) {
+          throw new Error(`"${callee.property}" is not a callable function`);
+        }
+        return nsTable[callee.property]!(...args);
+      }
+
+      if (nodeAccessorBrand.has(receiver)) {
+        const accessor = receiver as INodeAccessor;
+        if (callee.property === "first") return accessor.first();
+        if (callee.property === "last") return accessor.last();
+        if (callee.property === "all") return accessor.all();
+        throw new Error(`"${callee.property}" is not a callable function`);
+      }
     }
+
     throw new Error(`"${callee.property}" is not a callable function`);
   }
 
-  const fn = evaluateAst(callee, ctx);
-  if (typeof fn !== "function") {
-    throw new Error("Target is not a callable function");
-  }
-  return fn(...args);
+  throw new Error("Target is not a callable function");
 }
 
 function evaluateBinary(

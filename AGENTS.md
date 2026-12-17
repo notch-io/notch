@@ -14,7 +14,7 @@
 
 - Never write automated tests for the sake of "good practice" or boilerplate coverage.
 - Automated tests are required where visual or manual checks cannot safely prove correctness, especially path containment, symlink traversal, scheduler idempotency, serialized execution, file persistence, and message chunk boundaries.
-- All tests must stay inside each folder's __tests__ folder.
+- All tests must stay inside each folder's `__tests__` folder.
 
 ## 4. Dedicated Tool Usage
 
@@ -35,9 +35,9 @@
 ## 7. Casing Conventions
 
 - Use `camelCase` for variables, functions, methods, object properties, parameters, and ordinary constants.
-- Use `PascalCase` for classes, interfaces, type aliases, enums, and multi-word source file names (e.g., `SampleSample.ts`, `Sample.ts`); keep single-word `index.ts` barrels and `src/index.ts`.
-- Do not introduce `snake_case`, `kebab-case`, or `UPPER_SNAKE_CASE` in Ned-owned TypeScript identifiers or source file names.
-- `snake_case` is permitted only at explicit data/protocol boundaries: JSON configuration keys (e.g., `owner_id`, `time_utc`), SQLite table/column names, XML/context tags and attributes, and externally mandated API fields (e.g., Hernex, Discord.js, Bun, Node).
+- Use `PascalCase` for classes, interfaces, type aliases, enums, and multi-word source file names (e.g., `WorkflowExecutor.ts`, `SchemaTable.ts`); keep single-word `index.ts` barrels and `src/index.ts`.
+- Do not introduce `snake_case`, `kebab-case`, or `UPPER_SNAKE_CASE` in TypeScript identifiers or source file names.
+- `snake_case` is permitted only at explicit data/protocol boundaries: JSON configuration keys (e.g., `owner_id`, `time_utc`), SQLite table/column names, XML/context tags and attributes, and externally mandated API fields (e.g., Bun, Node).
 
 ## 8. Barrel-Only Imports & Exports
 

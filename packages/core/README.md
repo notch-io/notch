@@ -1,6 +1,6 @@
 # `@notch/core`
 
-Stack-based `WorkflowExecutor` engine, zero-retention memory forwarding, `RunContext`/`TriggerContext`/`WebhookContext` builders, `NodeRegistry`, secret-redacted `JsonlLogWriter`, and bounded `ExecutionQueue`.
+Static-order v1 `WorkflowExecutor` engine (topological DAG execution via `entryPlans`), zero-retention memory forwarding, `RunContext`/`TriggerContext`/`WebhookContext` builders, `NodeRegistry`, secret-redacted `ExecutionLogWriter`, and bounded `ExecutionQueue`.
 
 ## Usage
 
@@ -23,4 +23,4 @@ const result = await executor.run(workflow);
 
 - **Zero-retention forwarding**: Evicts upstream node outputs from RAM as soon as all consumers finish.
 - **Resilience**: Exponential-backoff retries on transient errors, `onError` routing, `AbortSignal` timeouts, and `workflowCallStack` recursion protection.
-- **Observability**: Atomic `[runId]`-prefixed `.log` appends with automatic secret/base64 redaction and size rotation.
+- **Observability**: Structured JSONL log lines with a `runId` JSON field, automatic secret/base64 redaction, and size rotation via `ExecutionLogWriter`.

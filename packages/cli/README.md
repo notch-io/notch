@@ -33,4 +33,4 @@ bun run src/index.ts nodes info httpRequest
 
 ## Secrets
 
-Store credentials in `~/.notch/secrets.yaml` and reference them via `={{ $secrets.<service>.<key> }}`. All leaf secret values are automatically masked in `.log` files.
+Store credentials in `~/.notch/secrets.yaml` and reference them via `={{ $secrets.<service>.<key> }}`. All leaf secret values are automatically masked as `***REDACTED***` in `.jsonl` logs, console output, the run journal, and HTTP error responses.

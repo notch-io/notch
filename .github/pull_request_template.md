@@ -6,4 +6,4 @@
 - [ ] `bun check` passes with 0 errors
 - [ ] `bun test` passes
 - [ ] `bun run build` succeeds
-- [ ] If adding a node: includes `README.md`, `action.yaml`, `code/index.ts`, symlinked `LICENSE`, and `__tests__/` coverage
+- [ ] If adding a node: the node lives in notch-io/nodes (README.md, action.yaml, code/index.ts, LICENSE copied; `__tests__/` is optional there)

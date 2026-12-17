@@ -22,5 +22,5 @@ body:
     id: repro
     attributes:
       label: Workflow YAML & log / error output
-      description: Paste a minimal workflow YAML (redact any secrets) and the diagnostic or .log output.
+      description: Paste a minimal workflow YAML (redact any secrets) and the diagnostic or `.jsonl` log output.
       render: yaml

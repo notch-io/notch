@@ -17,7 +17,7 @@ bun test             # Run focused tests in __tests__/ folders
 bun run build        # Bundle all workspace packages via bun build
 ```
 
-> **No extra packages:** Do not add third-party runtime npm dependencies to `@notch/workflow`, `@notch/core`, or `@notch/cli`. Rely on Bun built-ins (`Bun.YAML.parse`, `Bun.file`, `Bun.spawn`, `Bun.CryptoHasher`, `HTMLRewriter`, `fetch`).
+> **No extra packages:** Do not add third-party runtime npm dependencies to `@notch/node-api`, `@notch/workflow`, `@notch/core`, or `@notch/cli`. Rely on Bun built-ins (`Bun.YAML.parse`, `Bun.file`, `Bun.spawn`, `Bun.CryptoHasher`, `HTMLRewriter`, `fetch`).
 
 ---
 
@@ -36,7 +36,7 @@ bun run build        # Bundle all workspace packages via bun build
    - Any file, log, or `type: path` parameter must be an absolute path (`path.isAbsolute()`), `@data/...`, or `@workflow/...` (with no `..` traversal). Never rely on relative working-directory paths at runtime.
 5. **Focused Testing:**
    - Place tests inside each package's `src/__tests__/` directory.
-   - Write tests where manual checks cannot prove correctness (path containment, symlink traversal, cycle detection, zero-retention eviction, `pairedItem` lineage, retries/error routing, log redaction, concurrency bounds).
+   - Write tests where manual checks cannot prove correctness (path containment, symlink traversal, cycle detection, zero-retention eviction, retries/error routing, log redaction, concurrency bounds).
 6. **Atomic Conventional Commits:**
    - Keep commits small and logically separated.
    - Use Conventional Commits (`feat(core): ...`, `fix(cli): ...`, `docs(readme): ...`) with a clear commit body explaining **what** changed and **why**.

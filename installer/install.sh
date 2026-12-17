@@ -9,7 +9,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --version)
       if [ $# -lt 2 ] || [ -z "$2" ]; then
-        echo "Error: --version requires a tag (e.g. --version v0.1.0)" >&2
+        echo "Error: --version requires a tag (e.g. --version v1.0.0)" >&2
         exit 1
       fi
       VERSION="$2"

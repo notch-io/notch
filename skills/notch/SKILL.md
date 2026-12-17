@@ -20,10 +20,10 @@ Every workflow is a declarative YAML file with **portable path safety**: `log` a
 notch: 1
 name: my-automation
 log: "@data/logs/my-automation.jsonl"  # Absolute, @data/..., or @workflow/...
-logMaxMB: 25                            # Optional rotation threshold (default 25 MB)
-maxBinaryBytes: 10485760                # Optional per-binary cap (default 10 MB)
-maxRunBinaryBytes: 104857600            # Optional per-run binary cap (default 100 MB)
-timeoutMs: 300000                       # Optional workflow timeout (default 300000 ms)
+logMaxMB: 25                           # Optional rotation threshold (default 25 MB)
+maxBinaryBytes: 10485760               # Optional per-binary cap (default 10 MB)
+maxRunBinaryBytes: 268435456           # Optional per-run binary cap (default 256 MB)
+timeoutMs: 3600000                     # Optional workflow timeout (default 3600000 ms)
 
 nodes:
   - name: Start
@@ -60,9 +60,9 @@ notch nodes info <name>
 ```
 
 Common patterns across installed nodes:
-- **Triggers & Webhooks:** `manual`, `schedule` (`intervalMs`, `emitOnStart`), `webhook` (`path`, `method`, `auth`, `respond`), `respondToWebhook`.
+- **Triggers & Webhooks:** `manual`, `schedule` (`intervalMs`, `emitOnStart`), `webhook` (`path`, `methods`, `authType`, `responseMode`, `responseStatus`, `responseTimeoutMs`), `respondToWebhook`.
 - **Routers & Shaping:** `if` (`"true"` / `"false"`), `switch` (dynamic output ports matching `cases` + `fallback`), `filter` (`kept` / `discarded`), `compareDatasets`, `set`, `splitOut`, `aggregate`, `removeDuplicates` (`ctx.state` persistence), `sort`, `limit`, `merge`, `wait`, `stopAndError`, `executeWorkflow`.
-- **Web, I/O & Compute:** `httpRequest`, `htmlExtract`, `rssFeedRead`, `files` (`@data/...` or absolute path, `BinaryRef`), `crypto`, `exec` (`Bun.spawn`), `code` (isolated subprocess with node-level `timeoutMs`).
+- **Web, I/O & Compute:** `httpRequest`, `htmlExtract`, `rssFeedRead`, `files` (`@data/...` or absolute path, `BinaryRef`), `crypto`, `exec` (`ctx.process.run`), `code` (isolated subprocess with node-level `timeoutMs`).
 
 > **YAML gotcha:** Always quote `"true"` and `"false"` in `fromOutput:` (e.g. `fromOutput: "true"`) so YAML parses them as strings, not booleans.
 
@@ -124,7 +124,7 @@ Leaf strings in `secrets.yaml` and `$env` are automatically masked as `***REDACT
 
 ## 4. Custom Nodes & Fetching via GitHub API
 
-Custom v1 nodes require **zero runtime imports** from Notch—just `action.yaml` (`api: 1`) + `code/index.ts` (`run(ctx)`, `start(ctx)`, or `handle(ctx)`).
+Custom v1 nodes require **zero runtime imports** from Notch—just `action.yaml` (`apiVersion: 1`) + `code/index.ts` (`run(ctx)`, `start(ctx)`, or `handle(ctx)`).
 Generate local types anytime with `notch nodes types /abs/path/to/my-node`.
 See [NodeAuthoringAndGitHub.md](./references/NodeAuthoringAndGitHub.md) for node templates and `curl` / `gh api` GitHub fetching commands.
 

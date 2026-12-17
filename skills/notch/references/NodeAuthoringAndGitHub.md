@@ -8,14 +8,14 @@ Every built-in and community v1 node uses this folder layout:
 my-node/
 ├── README.md        # Usage docs & copy-paste YAML example
 ├── LICENSE          # Apache-2.0 or MIT
-├── action.yaml      # Declarative metadata (api: 1), kind, ports, params, runs.main
+├── action.yaml      # Declarative metadata (apiVersion: 1), kind, ports, params, runs.main
 └── code/
     └── index.ts     # Default-exported v1 Node (zero Notch runtime imports required)
 ```
 
-### Minimal `action.yaml` (`api: 1`)
+### Minimal `action.yaml` (`apiVersion: 1`)
 ```yaml
-api: 1
+apiVersion: 1
 name: myNode
 version: 1.0.0
 description: Short summary of what the node does.
@@ -41,13 +41,12 @@ notch nodes types /abs/path/to/my-node
 Then implement `run(ctx)` (for `kind: action`), `start(ctx)` (for `kind: trigger`), or `handle(ctx)` (for `kind: webhook`):
 
 ```ts
-import type { Node } from "../notch-node";
+import type { Node } from "../notch-node.d.ts";
 
 export default {
   async run(ctx) {
     return ctx.each(async (item, index) => ({
-      ...item,
-      greeting: ctx.param<string>("greeting", index),
+      json: { ...item.json, greeting: await ctx.param<string>("greeting", index) },
       idempotencyKey: ctx.idempotencyKey(index),
     }));
   },

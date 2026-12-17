@@ -86,6 +86,12 @@ export class WorkflowExecutor {
   /**
    * Executes `workflow` from its entry node in compile-time topological order.
    * Never throws for anything occurring after compilation.
+   *
+   * Note: when `workflow.log` starts with `@` (e.g. `@data/logs/*.jsonl`), no
+   * default `ExecutionLogWriter` is created here — the caller is responsible for
+   * resolving the `@data/`/`@workflow/` path and passing an `options.logWriter`.
+   * Direct `WorkflowExecutor.run()` calls therefore won't write `@data/` logs
+   * unless `logWriter` is supplied.
    */
   async run(
     workflow: ICompiledWorkflow,

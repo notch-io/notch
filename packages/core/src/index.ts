@@ -1,7 +1,7 @@
 /**
- * `@notch/core` — Stack-based workflow execution engine, execution/trigger/webhook
+ * `@notch/core` — Static-order v1 workflow execution engine, execution/trigger/webhook
  * contexts, zero-retention memory forwarding, dynamic node registry, secret-redacted
- * `.log` writer, and bounded concurrency queue.
+ * JSONL log writer (`ExecutionLogWriter`), and bounded concurrency queue.
  *
  * @module @notch/core
  */

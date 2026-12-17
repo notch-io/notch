@@ -26,7 +26,7 @@ export interface IExpressionContext {
   now: string;
   /** Read-only environment variables (`$env`). */
   env: Record<string, string | undefined>;
-  /** Read-only credential map (`$creds`). */
+  /** Read-only credential map (`$creds` / `$secrets`). */
   creds: Record<string, JsonValue>;
   /** Lookup function for upstream node outputs (`$('NodeName')`). */
   getNodeOutput: (nodeName: string) => INodeExecutionData[] | undefined;
@@ -303,7 +303,7 @@ function assertSafeAst(node: AstNode, depth: number): void {
           message: `Unknown identifier "${node.name}"`,
           hint: suggestion
             ? `Did you mean "${suggestion}"?`
-            : "Available identifiers: $json, $item, $env, $secrets, $runId, $now, $()",
+            : "Available identifiers: $json, $item, $env, $creds ($secrets), $runId, $now, $(), Math, JSON, Object, Date, Array, String, Number, Boolean",
         });
       }
       return;

@@ -37,8 +37,8 @@ nodes:
       delayMs: 1000
 
   # 3. Post each story to Discord using $secrets.discord.test from ~/.notch/secrets.yaml.
-  #    429 / 5xx responses are retried with exponential backoff; the webhook URL is
-  #    automatically masked as ***REDACTED*** in @data/logs/news.jsonl.
+  #    POST requests do not auto-retry unless retryNonIdempotent: true is set; the webhook URL
+  #    is automatically masked as ***REDACTED*** in @data/logs/news.jsonl.
   - name: PostToDiscord
     type: httpRequest
     params:

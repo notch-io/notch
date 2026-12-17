@@ -6,11 +6,11 @@
 #   bun run packages/cli/src/index.ts run /abs/path/to/examples/invalid-automation.yaml
 #
 # Other compile-time checks Notch enforces automatically:
-#   - Relative `log:` or `type: path` values
+#   - Relative `log:` or `type: path` values (must be absolute, `@data/...`, or `@workflow/...`)
 #   - Graph cycles between nodes
 #   - Invalid `={{ ... }}` expressions or blocked `__proto__` / `constructor` access
 #   - Unknown `$('NodeName')` back-references or invalid output ports
-#   - Duplicate `webhook` routes or concurrent `files` write / `stateFile` collisions
+#   - Duplicate `webhook` routes or concurrent `files` write path collisions
 
 notch: 1
 name: invalid-automation

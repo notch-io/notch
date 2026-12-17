@@ -6,10 +6,10 @@
 #   - SHA-256 report fingerprinting (`crypto`)
 #   - Multi-branch `switch` routing (`warning` vs `healthy`) -> `set` -> `merge`
 #   - Discord webhook delivery via `$secrets.discord.test` (`httpRequest`)
-#   - Dead-letter error routing (`onError: continueErrorOutput`) & local `files` archive
+#   - Dead-letter error routing (`onError: error`) & local `files` archive
 #
 # Run:
-#   bun run packages/cli/src/index.ts run /home/nolan/works/notch/examples/system-health-audit.yaml
+#   bun run packages/cli/src/index.ts run /abs/path/to/examples/system-health-audit.yaml
 #   bun run packages/cli/src/index.ts logs system-health-audit
 
 notch: 1
@@ -123,6 +123,7 @@ nodes:
     retry:
       maxTries: 3
       delayMs: 1000
+      retryNonIdempotent: true
     onError: error
 
   # Archive successful snapshot locally

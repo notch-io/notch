@@ -17,7 +17,13 @@
   <img alt="Language: TypeScript" src="https://img.shields.io/badge/TypeScript-strict-F67C9D?style=flat-square&labelColor=1E1F1E&logo=typescript&logoColor=white" />
 </p>
 
-## Key Capabilities
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/heading-why-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/heading-why-light.svg" />
+    <img src="assets/readme/heading-why-light.svg" alt="Key Capabilities" width="520" />
+  </picture>
+</p>
 
 - **Declarative YAML Workflows (`notch: 1`)**: Define triggers, actions, conditional routing, retries, and error branches in plain YAML files.
 - **Compile-Time Validation**: Catches graph cycles, unknown node parameters, invalid `={{ ... }}` expressions, duplicate webhook routes, and file-write collisions before execution—with `at` locations and `hint:` suggestions.
@@ -25,7 +31,13 @@
 - **Secrets & Redacted Logging**: Store credentials in `~/.notch/secrets.yaml` and reference them via `={{ $secrets.<service>.<key> }}`. Secret values are masked as `***REDACTED***` in rotating JSONL logs, console output, and the run journal.
 - **Official & Custom Nodes**: Pull the official node pack from [`notch-io/nodes`](https://github.com/notch-io/nodes) or install local custom nodes (`action.yaml` + `code/index.ts`, with optional `package.json` dependencies installed via `bun install`).
 
-## Quick Start
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/heading-quickstart-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/heading-quickstart-light.svg" />
+    <img src="assets/readme/heading-quickstart-light.svg" alt="Run in seconds" width="460" />
+  </picture>
+</p>
 
 ### Install the CLI
 
@@ -78,7 +90,13 @@ bun run packages/cli/src/index.ts run /abs/path/to/examples/news.yaml
 
 </details>
 
-## Architecture
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/heading-architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/heading-architecture-light.svg" />
+    <img src="assets/readme/heading-architecture-light.svg" alt="Under the hood" width="460" />
+  </picture>
+</p>
 
 ```mermaid
 flowchart LR

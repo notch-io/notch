@@ -6,7 +6,7 @@ Thank you for contributing to **Notch**! All contributions are licensed under th
 
 ## 1. Prerequisites & Tooling
 
-Notch uses **Bun** natively with **zero extra runtime dependencies**:
+Notch uses **Bun** natively with minimal external dependencies:
 
 ```bash
 bun install          # Link workspace packages
@@ -17,7 +17,7 @@ bun test             # Run focused tests in __tests__/ folders
 bun run build        # Bundle all workspace packages via bun build
 ```
 
-> **No extra packages:** Do not add third-party runtime npm dependencies to `@notch/node-api`, `@notch/workflow`, `@notch/core`, or `@notch/cli`. Rely on Bun built-ins (`Bun.YAML.parse`, `Bun.file`, `Bun.spawn`, `Bun.CryptoHasher`, `HTMLRewriter`, `fetch`).
+> **Minimal runtime dependencies:** Keep `@notch/node-api`, `@notch/workflow`, and `@notch/core` free of third-party runtime npm dependencies, relying on Bun built-ins (`Bun.YAML.parse`, `Bun.file`, `Bun.spawn`, `Bun.CryptoHasher`, `HTMLRewriter`, `fetch`). `@notch/cli` uses `commander` for CLI command parsing.
 
 ---
 

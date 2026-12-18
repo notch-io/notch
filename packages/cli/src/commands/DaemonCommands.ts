@@ -16,14 +16,14 @@ import {
   parsePositiveInt,
 } from "./CliContext.ts";
 
-interface IServeOptions {
+export interface IServeOptions {
   host?: string;
   port?: number;
   concurrency?: number;
   drainTimeout?: number;
 }
 
-function parsePort(value: string): number {
+export function parsePort(value: string): number {
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
     throw new InvalidArgumentError(
@@ -71,14 +71,17 @@ export async function notifyDaemonReload(
   }
 }
 
-/** Registers `serve`, `stop`, `runs`, and `logs` on `program`. */
+/** Registers `serve` (deprecated), `stop` (deprecated), `runs`, and `logs` on `program`. */
 export function registerDaemonCommands(
   program: Command,
   ctx: ICliContext,
 ): void {
+  // TODO: Remove deprecated top-level "serve" and "stop" commands in an upcoming update.
   program
     .command("serve")
-    .description("Run background webhook and trigger daemon")
+    .description(
+      'Deprecated: use "notch workflow init" (will be removed in upcoming updates)',
+    )
     .option("--host <host>", "Webhook bind host")
     .option("--port <n>", "Webhook HTTP port", parsePort)
     .option("--concurrency <n>", "Maximum concurrent runs", parsePositiveInt)
@@ -88,14 +91,22 @@ export function registerDaemonCommands(
       parsePositiveInt,
     )
     .action(async (opts: IServeOptions) => {
+      ctx.io.stderr(
+        'Warning: "notch serve" is deprecated; use "notch workflow init" instead. It will be removed in upcoming updates.',
+      );
       const code = await executeServe(opts, ctx);
       ctx.setExitCode(code);
     });
 
   program
     .command("stop")
-    .description("Stop the running Notch daemon")
+    .description(
+      'Deprecated: use "notch workflow stop" (will be removed in upcoming updates)',
+    )
     .action(async () => {
+      ctx.io.stderr(
+        'Warning: "notch stop" is deprecated; use "notch workflow stop" instead. It will be removed in upcoming updates.',
+      );
       const code = await executeStop(ctx);
       ctx.setExitCode(code);
     });
@@ -137,7 +148,8 @@ export function registerDaemonCommands(
     );
 }
 
-async function executeServe(
+/** Starts the background webhook and trigger daemon (`notch workflow init`). */
+export async function executeServe(
   opts: IServeOptions,
   ctx: ICliContext,
 ): Promise<number> {
@@ -200,7 +212,8 @@ async function executeServe(
   }
 }
 
-async function executeStop(ctx: ICliContext): Promise<number> {
+/** Stops the running Notch daemon (`notch workflow stop`). */
+export async function executeStop(ctx: ICliContext): Promise<number> {
   const info = await readDaemonInfo(ctx.store);
   if (!info) {
     ctx.io.stderr("Notch daemon is not running.");

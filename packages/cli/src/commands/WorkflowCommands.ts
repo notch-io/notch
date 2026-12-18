@@ -7,8 +7,19 @@
 import { isAbsolute } from "node:path";
 import { compileWorkflowFromFile } from "@notch/workflow";
 import type { Command } from "commander";
-import { createLoadedRegistry, type ICliContext } from "./CliContext.ts";
-import { notifyDaemonReload, readDaemonInfo } from "./DaemonCommands.ts";
+import {
+  createLoadedRegistry,
+  type ICliContext,
+  parsePositiveInt,
+} from "./CliContext.ts";
+import {
+  executeServe,
+  executeStop,
+  type IServeOptions,
+  notifyDaemonReload,
+  parsePort,
+  readDaemonInfo,
+} from "./DaemonCommands.ts";
 
 interface IDaemonWorkflowSummary {
   name: string;
@@ -37,6 +48,30 @@ export function registerWorkflowCommands(
     .description("Manage and inspect registered workflows")
     .action(async () => {
       const code = await executeWorkflowStatus(undefined, ctx);
+      ctx.setExitCode(code);
+    });
+
+  wfCmd
+    .command("init")
+    .description("Run background webhook and trigger daemon")
+    .option("--host <host>", "Webhook bind host")
+    .option("--port <n>", "Webhook HTTP port", parsePort)
+    .option("--concurrency <n>", "Maximum concurrent runs", parsePositiveInt)
+    .option(
+      "--drain-timeout <ms>",
+      "Graceful drain timeout in ms",
+      parsePositiveInt,
+    )
+    .action(async (opts: IServeOptions) => {
+      const code = await executeServe(opts, ctx);
+      ctx.setExitCode(code);
+    });
+
+  wfCmd
+    .command("stop")
+    .description("Stop the running Notch daemon")
+    .action(async () => {
+      const code = await executeStop(ctx);
       ctx.setExitCode(code);
     });
 
@@ -122,7 +157,9 @@ async function executeWorkflowStatus(
 ): Promise<number> {
   const info = await readDaemonInfo(ctx.store);
   if (!info) {
-    ctx.io.stderr("Notch daemon is not running. Start it with: notch serve");
+    ctx.io.stderr(
+      "Notch daemon is not running. Start it with: notch workflow init",
+    );
     return 3;
   }
   const controlPort = info.controlPort ?? info.port!;
@@ -139,7 +176,9 @@ async function executeWorkflowStatus(
     }
     payload = (await res.json()) as IDaemonStatusPayload;
   } catch {
-    ctx.io.stderr("Notch daemon is not running. Start it with: notch serve");
+    ctx.io.stderr(
+      "Notch daemon is not running. Start it with: notch workflow init",
+    );
     return 3;
   }
 

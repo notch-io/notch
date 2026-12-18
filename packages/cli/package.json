@@ -12,7 +12,8 @@
   "dependencies": {
     "@notch/node-api": "workspace:*",
     "@notch/workflow": "workspace:*",
-    "@notch/core": "workspace:*"
+    "@notch/core": "workspace:*",
+    "commander": "15.1.0"
   },
   "scripts": {
     "check": "bun check",

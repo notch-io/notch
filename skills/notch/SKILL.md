@@ -3,8 +3,7 @@ name: notch
 description: >-
   Guide for authoring Notch v1 YAML workflows, using the notch CLI and daemon,
   managing ~/.notch/secrets.yaml, interpreting compile-time diagnostics,
-  authoring zero-dependency v1 nodes, and fetching community nodes via the GitHub
-  API. Use whenever the user asks to create, debug, run, or serve a Notch
+  authoring v1 nodes, and fetching community nodes via the GitHub API. Use whenever the user asks to create, debug, run, or serve a Notch
   workflow or node.
 ---
 
@@ -83,7 +82,7 @@ Notch validates workflows **before any node runs** and formats failures with `at
 - Unknown parameter names, output ports, or `$('Node')` back-references (with `Did you mean "..."?` hints)
 - Graph cycles (DAG required)
 - Invalid `={{ ... }}` syntax or blocked property access (`__proto__`, `constructor`, `prototype`)
-- Duplicate `webhook` paths (same-workflow and cross-workflow in `notch serve`)
+- Duplicate `webhook` paths (same-workflow and cross-workflow in `notch workflow init`)
 - Concurrent `files` (`operation: write`) path collisions
 
 ## 3. Using the `notch` CLI
@@ -99,8 +98,8 @@ Run CLI commands via `notch` (or `bun run packages/cli/src/index.ts` in the repo
 | `notch workflow add <abs-workflow.yaml>` | Validate, save to `~/.notch/registry.json`, and hot-reload running daemon |
 | `notch workflow remove <name-or-abs-path>` | Unregister workflow and hot-reload running daemon |
 | `notch workflow [status \| info <name>]` | Inspect workflows loaded on the running daemon (exit 3 if offline) |
-| `notch serve [--host 127.0.0.1] [--port 5679] [--concurrency 10]` | Start split control + webhook daemon |
-| `notch stop` | Gracefully drain and stop the running daemon on any OS |
+| `notch workflow init [--host 127.0.0.1] [--port 5679] [--concurrency 10]` | Start split control + webhook daemon (`notch serve` is deprecated) |
+| `notch workflow stop` | Gracefully drain and stop the running daemon (`notch stop` is deprecated) |
 | `notch runs [--workflow <name>] [--status <status>] [--json]` | Query run journal (`runs show <id>` for details) |
 | `notch logs <name-or-abs-log-path> [--lines 50] [--json]` | Tail secret-redacted `.jsonl` log output |
 | `notch doctor [--json]` | Check home permissions, broken nodes, and daemon health |
@@ -124,7 +123,7 @@ Leaf strings in `secrets.yaml` and `$env` are automatically masked as `***REDACT
 
 ## 4. Custom Nodes & Fetching via GitHub API
 
-Custom v1 nodes require **zero runtime imports** from Notch—just `action.yaml` (`apiVersion: 1`) + `code/index.ts` (`run(ctx)`, `start(ctx)`, or `handle(ctx)`).
+Custom v1 nodes require **zero runtime imports** from Notch—just `action.yaml` (`apiVersion: 1`) + `code/index.ts` (`run(ctx)`, `start(ctx)`, or `handle(ctx)`), with optional `package.json` dependencies installed automatically by `notch nodes install`.
 Generate local types anytime with `notch nodes types /abs/path/to/my-node`.
 See [NodeAuthoringAndGitHub.md](./references/NodeAuthoringAndGitHub.md) for node templates and `curl` / `gh api` GitHub fetching commands.
 

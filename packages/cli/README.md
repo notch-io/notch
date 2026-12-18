@@ -1,6 +1,6 @@
 # `@notch/cli`
 
-Human-readable CLI and `127.0.0.1` loopback daemon for running, registering, and monitoring Notch workflows.
+Headless CLI and `127.0.0.1` loopback daemon for running, registering, and monitoring Notch workflows.
 
 ## Commands
 
@@ -10,13 +10,12 @@ bun run src/index.ts validate /abs/path/to/workflow.yaml
 bun run src/index.ts run /abs/path/to/workflow.yaml
 bun run src/index.ts schema workflow
 
-# Manage registered workflows in ~/.notch/registry.json
+# Manage registered workflows in ~/.notch/registry.json and control the daemon
 bun run src/index.ts workflow add /abs/path/to/workflow.yaml
 bun run src/index.ts workflow remove <workflow-name-or-abs-path>
+bun run src/index.ts workflow init --port 5679 --concurrency 10
 bun run src/index.ts workflow status
-
-# Start the background daemon on 127.0.0.1
-bun run src/index.ts serve --port 5679 --concurrency 10
+bun run src/index.ts workflow stop
 
 # Inspect redacted workflow logs, run journal, health, and manage nodes (~/.notch/nodes & ~/.notch/custom-nodes)
 bun run src/index.ts logs <workflow-name-or-abs-log-path>
@@ -33,4 +32,4 @@ bun run src/index.ts nodes info httpRequest
 
 ## Secrets
 
-Store credentials in `~/.notch/secrets.yaml` and reference them via `={{ $secrets.<service>.<key> }}`. All leaf secret values are automatically masked as `***REDACTED***` in `.jsonl` logs, console output, the run journal, and HTTP error responses.
+Store credentials in `~/.notch/secrets.yaml` and reference them via `={{ $secrets.<service>.<key> }}`. Leaf secret values are automatically masked as `***REDACTED***` in `.jsonl` logs, console output, the run journal, and HTTP error responses.

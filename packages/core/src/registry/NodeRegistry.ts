@@ -110,7 +110,11 @@ export class NodeRegistry {
     const entries = await readdir(rootDirPath, { withFileTypes: true });
     let loaded = 0;
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith(".")) {
+      if (
+        !entry.isDirectory() ||
+        entry.name.startsWith(".") ||
+        entry.name === "node_modules"
+      ) {
         continue;
       }
       const baseNodeDir = join(rootDirPath, entry.name);
@@ -235,7 +239,13 @@ export async function gcUnusedNodeHashes(
   }
 
   for (const nodeDir of nodeDirs) {
-    if (!nodeDir.isDirectory() || nodeDir.name.startsWith(".")) continue;
+    if (
+      !nodeDir.isDirectory() ||
+      nodeDir.name.startsWith(".") ||
+      nodeDir.name === "node_modules"
+    ) {
+      continue;
+    }
     const activeHash = activeHashes[nodeDir.name]?.hash;
     if (!activeHash) continue;
     const fullNodeDir = join(nodesDir, nodeDir.name);

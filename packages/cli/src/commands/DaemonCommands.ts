@@ -5,7 +5,7 @@
  */
 
 import { isAbsolute } from "node:path";
-import { queryJournalRuns } from "@notch/core";
+import { queryJournalRuns, resolveNotchPath } from "@notch/core";
 import { compileWorkflowFromFile } from "@notch/workflow";
 import { type Command, InvalidArgumentError } from "commander";
 import { DaemonServer } from "../daemon/index.ts";
@@ -314,7 +314,13 @@ async function executeLogs(
     const compiled = await compileWorkflowFromFile(entry.path, (type) =>
       registry.getSchema(type),
     );
-    logPath = compiled.log;
+    logPath = compiled.log
+      ? resolveNotchPath(compiled.log, {
+          workflowName: compiled.name,
+          workflowSourcePath: entry.path,
+          homeDir: ctx.store.homeDir,
+        })
+      : undefined;
   }
 
   if (!logPath) {

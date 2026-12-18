@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -46,6 +48,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -81,6 +85,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -114,8 +120,105 @@ jobs:
           bun build packages/cli/src/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-windows-x64 --outfile dist/release/notch-windows-x64.exe
           (cd dist/release && sha256sum * > SHA256SUMS.txt)
 
+      - name: Install greg
+        if: ${{ env.HAS_AI_KEY == 'true' }}
+        env:
+          HAS_AI_KEY: ${{ secrets.AI_API_KEY != '' }}
+        run: |
+          mkdir -p "$HOME/.greg/bin"
+          GREG_URL="$(curl -fsSL https://api.github.com/repos/amaranthic/greg/releases/latest | bun -e '
+            const rel = await Bun.stdin.json();
+            const asset = rel.assets?.find((a) => /^greg-.*-linux-x64$/.test(a.name));
+            if (!asset?.browser_download_url) process.exit(1);
+            console.log(asset.browser_download_url);
+          ')"
+          curl -fsSL "$GREG_URL" -o "$HOME/.greg/bin/greg"
+          chmod +x "$HOME/.greg/bin/greg"
+          echo "$HOME/.greg/bin" >> "$GITHUB_PATH"
+          "$HOME/.greg/bin/greg" --version
+
+      - name: Generate release notes with greg
+        env:
+          GEMINI_API_KEY: ${{ secrets.AI_API_KEY }}
+        run: |
+          CURR_TAG="${GITHUB_REF_NAME}"
+          PREV_TAG="$(git tag --sort=-v:refname | grep -Fx -v "$CURR_TAG" | head -n 1 || true)"
+
+          if [ -n "$PREV_TAG" ]; then
+            RANGE="${PREV_TAG}..${CURR_TAG}"
+          else
+            RANGE="${CURR_TAG}"
+          fi
+
+          CTX_FILE="${{ runner.temp }}/release-context.txt"
+          NOTES_FILE="${{ runner.temp }}/RELEASE_NOTES.md"
+          PROMPT_FILE="${{ runner.temp }}/release-prompt.txt"
+
+          {
+            echo "Release tag: ${CURR_TAG}"
+            echo "Previous tag: ${PREV_TAG:-none}"
+            echo ""
+            echo "=== COMMITS ==="
+            git log "$RANGE" --no-merges --format="--- %h %s ---%n%b"
+            echo ""
+            echo "=== DIFF STAT ==="
+            git diff --stat "$RANGE" -- . ':!bun.lock' || true
+            echo ""
+            echo "=== DIFF ==="
+            git diff "$RANGE" -- . ':!bun.lock' | head -c 65536 || true
+          } > "$CTX_FILE"
+
+          cat > "$PROMPT_FILE" << 'EOF'
+          You are writing official GitHub Release notes for Notch from the commit messages and code diffs provided on stdin (covering only changes since the previous tag).
+
+          Output ONLY raw GitHub-Flavored Markdown for the release body. Do not include any preamble, greeting, sign-off, or outer code fence.
+
+          Follow this exact section structure (omit any section that has no relevant changes):
+
+          ## Highlights
+          - 2 to 4 concise bullet points summarizing the most important user-facing changes in this release.
+
+          ## Breaking & Deprecation Notices
+          - Call out any breaking changes, removed/moved CLI commands, deprecated flags/commands, or required migration steps.
+
+          ## Features
+          - **<scope/area>**: Clear description of the new capability, including exact CLI commands, flags, or config keys (`<short-hash>`).
+
+          ## Bug Fixes
+          - **<scope/area>**: Clear description of the bug fixed and its user-visible impact (`<short-hash>`).
+
+          ## Refactors & Performance
+          - **<scope/area>**: Meaningful structural or internal improvements (`<short-hash>`).
+
+          ## Documentation & CI
+          - **<scope/area>**: Updates to README, guides, skills, tests, or release/CI workflows (`<short-hash>`).
+
+          Rules:
+          - Base every statement strictly on the provided commits and diff; never invent features, PR numbers, or benchmarks.
+          - Reference exact CLI commands, file paths, options, and short commit hashes from the input.
+          - Keep bullets concrete, technical, and free of marketing fluff.
+          EOF
+
+          if [ -n "${GEMINI_API_KEY:-}" ] && command -v greg >/dev/null 2>&1; then
+            if greg "$(cat "$PROMPT_FILE")" \
+              --model google/gemini-3.5-flash-lite \
+              --fallback-model "google/gemini-2.5-flash-lite,google/gemini-2.5-flash,google/gemini-3.8-flash" \
+              --permission-mode plan \
+              --no-session-persistence \
+              --timeout 120s \
+              < "$CTX_FILE" > "$NOTES_FILE" && [ -s "$NOTES_FILE" ]; then
+              echo "Generated release notes with greg."
+            else
+              echo "greg failed or produced empty output; falling back to commit list." >&2
+              git log "$RANGE" --no-merges --format="- %s (%h)" > "$NOTES_FILE"
+            fi
+          else
+            git log "$RANGE" --no-merges --format="- %s (%h)" > "$NOTES_FILE"
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: dist/release/*
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/RELEASE_NOTES.md
+          generate_release_notes: false

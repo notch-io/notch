@@ -9,6 +9,7 @@ export { type INodeInvokeResult, invokeActionNode } from "./NodeInvoker.ts";
 export {
   type IPathResolutionContext,
   resolveAndValidateParam,
+  resolveNotchPath,
 } from "./ParamResolver.ts";
 export {
   computeBackoffWithJitter,

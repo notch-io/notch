@@ -27,6 +27,10 @@ import {
 } from "../storage/index.ts";
 import { gatherNodeInputs, selectEntryPlan } from "./ExecutionPlan.ts";
 import { invokeActionNode } from "./NodeInvoker.ts";
+import {
+  type IPathResolutionContext,
+  resolveNotchPath,
+} from "./ParamResolver.ts";
 
 const maxSubWorkflowDepth = 10;
 
@@ -86,12 +90,6 @@ export class WorkflowExecutor {
   /**
    * Executes `workflow` from its entry node in compile-time topological order.
    * Never throws for anything occurring after compilation.
-   *
-   * Note: when `workflow.log` starts with `@` (e.g. `@data/logs/*.jsonl`), no
-   * default `ExecutionLogWriter` is created here — the caller is responsible for
-   * resolving the `@data/`/`@workflow/` path and passing an `options.logWriter`.
-   * Direct `WorkflowExecutor.run()` calls therefore won't write `@data/` logs
-   * unless `logWriter` is supplied.
    */
   async run(
     workflow: ICompiledWorkflow,
@@ -152,11 +150,22 @@ export class WorkflowExecutor {
     }
     const secretList = buildSecretList(env, creds, extraSecrets);
 
+    const pathCtx: IPathResolutionContext = {
+      workflowName: workflow.name,
+      ...(workflow.sourcePath
+        ? { workflowSourcePath: workflow.sourcePath }
+        : {}),
+      ...(options.homeDir ? { homeDir: options.homeDir } : {}),
+    };
+    const resolvedLogPath =
+      !options.logWriter && workflow.log
+        ? resolveNotchPath(workflow.log, pathCtx)
+        : undefined;
     const logWriter =
       options.logWriter ??
-      (workflow.log && !workflow.log.startsWith("@")
+      (resolvedLogPath
         ? ExecutionLogWriter.forPath(
-            workflow.log,
+            resolvedLogPath,
             workflow.logMaxMB,
             env,
             creds as Record<string, never>,

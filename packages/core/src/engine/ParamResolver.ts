@@ -23,7 +23,8 @@ export interface IPathResolutionContext {
   homeDir?: string;
 }
 
-function resolveNotchPath(
+/** Resolves an absolute, `@workflow/...`, or `@data/...` path with traversal containment. */
+export function resolveNotchPath(
   rawPath: string,
   pathCtx?: IPathResolutionContext,
 ): string {

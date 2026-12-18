@@ -999,4 +999,232 @@ runs:
     ).toBe(2);
     expect(shadowIo.stderrLines[0]).toContain("--replace");
   });
+
+  it("runs bun install for custom and official nodes with package.json and cleans nodes.lock.json on uninstall", async () => {
+    const isolatedRoot = join(
+      tmpdir(),
+      `notch-cli-deps-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    );
+    const store = new RegistryStore(join(isolatedRoot, "home"));
+
+    try {
+      await mkdir(store.nodesDir, { recursive: true });
+      await writeFixtureNode(
+        store.nodesDir,
+        "manual",
+        `apiVersion: 1
+name: manual
+version: 1.0.0
+description: Manual trigger fixture
+kind: trigger
+inputs: []
+outputs:
+  - main
+params:
+  payload:
+    type: json
+    default: {}
+runs:
+  main: code/index.ts
+`,
+        `export default {
+  async start(ctx) {
+    const payload = await ctx.param("payload");
+    return {
+      async triggerNow() {
+        await ctx.emit([{ json: payload ?? {} }]);
+      },
+      async stop() {},
+    };
+  },
+};
+`,
+      );
+
+      // Local file: dependency so bun install works offline and deterministically
+      const localDepDir = join(isolatedRoot, "local-dep");
+      await mkdir(localDepDir, { recursive: true });
+      await Bun.write(
+        join(localDepDir, "package.json"),
+        JSON.stringify({
+          name: "local-dep",
+          version: "1.0.0",
+          main: "index.ts",
+        }),
+      );
+      await Bun.write(
+        join(localDepDir, "index.ts"),
+        `export const tag = "from-local-dep";\n`,
+      );
+
+      // 1. Custom node: only the target node folder is copied (sibling file ignored), bun install runs inside it
+      const customParent = join(isolatedRoot, "custom-parent");
+      await mkdir(customParent, { recursive: true });
+      await Bun.write(join(customParent, "sibling-secret.txt"), "do-not-copy");
+      await writeFixtureNode(
+        customParent,
+        "depCustom",
+        `apiVersion: 1
+name: depCustom
+version: 1.0.0
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params: {}
+runs:
+  main: code/index.ts
+`,
+        `import { tag } from "local-dep";
+export default {
+  async run(ctx) {
+    return ctx.each(async (item) => ({ json: { ...item.json, tag } }));
+  },
+};
+`,
+      );
+      await Bun.write(
+        join(customParent, "depCustom", "package.json"),
+        JSON.stringify({
+          name: "dep-custom",
+          version: "1.0.0",
+          dependencies: { "local-dep": `file:${localDepDir}` },
+        }),
+      );
+
+      const customInstallIo = createTestIo();
+      expect(
+        await runCli(
+          ["nodes", "install", join(customParent, "depCustom")],
+          customInstallIo.io,
+          store,
+        ),
+      ).toBe(0);
+
+      const lockAfterCustom = await store.loadNodesLock();
+      const customHash = lockAfterCustom.custom.depCustom?.hash;
+      expect(customHash).toBeDefined();
+      expect(
+        await Bun.file(
+          join(
+            store.customNodesDir,
+            "depCustom",
+            customHash!,
+            "sibling-secret.txt",
+          ),
+        ).exists(),
+      ).toBe(false);
+
+      // 2. Official archive with root package.json installs dependencies into store.nodesDir
+      const repoStage = join(isolatedRoot, "official-pkg-stage");
+      const repoRoot = join(repoStage, "nodes-main");
+      await writeFixtureNode(
+        join(repoRoot, "nodes"),
+        "depOfficial",
+        `apiVersion: 1
+name: depOfficial
+version: 1.0.0
+kind: action
+inputs:
+  - main
+outputs:
+  - main
+params: {}
+runs:
+  main: code/index.ts
+`,
+        `import { tag } from "local-dep";
+export default {
+  async run(ctx) {
+    return ctx.each(async (item) => ({ json: { ...item.json, officialTag: tag } }));
+  },
+};
+`,
+      );
+      await Bun.write(
+        join(repoRoot, "package.json"),
+        JSON.stringify({
+          name: "notch-nodes-test",
+          version: "1.0.0",
+          dependencies: { "local-dep": `file:${localDepDir}` },
+        }),
+      );
+
+      const tarPath = join(isolatedRoot, "nodes-pkg.tar.gz");
+      const tarProc = Bun.spawn(
+        ["tar", "-czf", tarPath, "-C", repoStage, "nodes-main"],
+        { stdout: "ignore", stderr: "pipe" },
+      );
+      expect(await tarProc.exited).toBe(0);
+
+      const offInstallIo = createTestIo();
+      expect(
+        await runCli(
+          ["nodes", "install", "--archive", `file://${tarPath}`],
+          offInstallIo.io,
+          store,
+        ),
+      ).toBe(0);
+      expect(offInstallIo.stdoutLines[0]).toContain(
+        "Installed 1 official node(s)",
+      );
+
+      // Execute workflow using both depCustom and depOfficial; doctor must report 0 broken nodes (node_modules skipped)
+      const depFlowPath = join(isolatedRoot, "dep-flow.yaml");
+      await Bun.write(
+        depFlowPath,
+        `notch: 1
+name: dep-flow
+nodes:
+  - name: Start
+    type: manual
+    params:
+      payload:
+        ok: true
+  - name: Custom
+    type: depCustom
+  - name: Official
+    type: depOfficial
+connections:
+  - from: Start
+    to: Custom
+  - from: Custom
+    to: Official
+`,
+      );
+
+      const runIo = createTestIo();
+      const runCode = await runCli(["run", depFlowPath], runIo.io, store);
+      expect(runIo.stderrLines).toEqual([]);
+      expect(runCode).toBe(0);
+      const runOut = runIo.stdoutLines.join("\n");
+      expect(runOut).toContain('"tag": "from-local-dep"');
+      expect(runOut).toContain('"officialTag": "from-local-dep"');
+
+      const docIo = createTestIo();
+      expect(await runCli(["doctor", "--json"], docIo.io, store)).toBe(0);
+      const docJson = JSON.parse(docIo.stdoutLines.join("\n")) as {
+        brokenNodes: unknown[];
+      };
+      expect(docJson.brokenNodes).toEqual([]);
+
+      // 3. Uninstall clears nodes.lock.json entries
+      expect(
+        await runCli(
+          ["nodes", "uninstall", "depCustom"],
+          createTestIo().io,
+          store,
+        ),
+      ).toBe(0);
+      expect(
+        await runCli(["nodes", "uninstall"], createTestIo().io, store),
+      ).toBe(0);
+      const lockAfterUninstall = await store.loadNodesLock();
+      expect(lockAfterUninstall.custom.depCustom).toBeUndefined();
+      expect(lockAfterUninstall.official).toEqual({});
+    } finally {
+      await rm(isolatedRoot, { recursive: true, force: true });
+    }
+  });
 });

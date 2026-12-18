@@ -146,7 +146,11 @@ async function listNodeDirNames(dirPath: string): Promise<Set<string>> {
   }
   const entries = await readdir(dirPath, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.isDirectory()) {
+    if (
+      entry.isDirectory() &&
+      !entry.name.startsWith(".") &&
+      entry.name !== "node_modules"
+    ) {
       names.add(entry.name);
     }
   }
@@ -757,6 +761,30 @@ async function handleLogs(
   return 0;
 }
 
+async function runBunInstall(targetDir: string): Promise<void> {
+  if (!(await Bun.file(join(targetDir, "package.json")).exists())) {
+    return;
+  }
+  const bunBin = Bun.which("bun");
+  if (!bunBin) {
+    throw new Error(
+      'Cannot install node dependencies: "bun" executable not found in PATH',
+    );
+  }
+  const proc = Bun.spawn([bunBin, "install"], {
+    cwd: targetDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const exitCode = await proc.exited;
+  if (exitCode !== 0) {
+    const stderr = (await new Response(proc.stderr).text()).trim();
+    throw new Error(
+      `bun install failed in "${targetDir}" (exit ${exitCode})${stderr ? `: ${stderr}` : ""}`,
+    );
+  }
+}
+
 async function hashAndCopyNodeDir(
   sourceDir: string,
   targetDir: string,
@@ -867,7 +895,11 @@ async function installLocalNode(
     const finalDir = join(resolvedNodeRoot, contentHash);
     if (await isDirectory(finalDir)) {
       await rm(tempTargetDir, { recursive: true, force: true });
+      if (!(await isDirectory(join(finalDir, "node_modules")))) {
+        await runBunInstall(finalDir);
+      }
     } else {
+      await runBunInstall(tempTargetDir);
       await rename(tempTargetDir, finalDir);
     }
     lock.custom[nodeName] = {
@@ -1050,6 +1082,23 @@ async function installOfficialNodes(
       count++;
     }
 
+    const archiveRootDir = dirname(sourceNodesDir);
+    const rootPkgFile = Bun.file(join(archiveRootDir, "package.json"));
+    if (await rootPkgFile.exists()) {
+      await Bun.write(
+        join(store.nodesDir, "package.json"),
+        await rootPkgFile.bytes(),
+      );
+      const rootLockFile = Bun.file(join(archiveRootDir, "bun.lock"));
+      if (await rootLockFile.exists()) {
+        await Bun.write(
+          join(store.nodesDir, "bun.lock"),
+          await rootLockFile.bytes(),
+        );
+      }
+      await runBunInstall(store.nodesDir);
+    }
+
     lock.official = nextOfficial;
     await store.saveNodesLock(lock);
     await gcUnusedNodeHashes(store.nodesDir, lock.official);
@@ -1088,6 +1137,11 @@ async function handleNodesUninstall(
       return 0;
     }
     await rm(store.nodesDir, { recursive: true, force: true });
+    const lock = await store.loadNodesLock();
+    if (Object.keys(lock.official).length > 0) {
+      lock.official = {};
+      await store.saveNodesLock(lock);
+    }
     const reloaded = await notifyDaemonReload(store);
     io.stdout(
       `Uninstalled official nodes from ${store.nodesDir}${reloaded ? " and reloaded daemon" : ""}.`,
@@ -1109,6 +1163,11 @@ async function handleNodesUninstall(
   }
 
   await rm(targetDir, { recursive: true, force: true });
+  const lock = await store.loadNodesLock();
+  if (nodeName in lock.custom) {
+    delete lock.custom[nodeName];
+    await store.saveNodesLock(lock);
+  }
   const reloaded = await notifyDaemonReload(store);
   io.stdout(
     `Uninstalled custom node "${nodeName}" from ${store.customNodesDir}${reloaded ? " and reloaded daemon" : ""}.`,

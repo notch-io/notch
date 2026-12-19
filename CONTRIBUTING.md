@@ -1,6 +1,6 @@
 # Contributing to Notch
 
-Thank you for contributing to **Notch**! All contributions are licensed under the [Apache License 2.0](LICENSE).
+Thank you for contributing to **Notch**! All contributions are licensed under the [GNU AGPL v3.0](LICENSE).
 
 ---
 

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache_2.0-F67C9D?style=flat-square&labelColor=1E1F1E" /></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-F67C9D?style=flat-square&labelColor=1E1F1E" /></a>
   <img alt="Runtime: Bun" src="https://img.shields.io/badge/runtime-Bun_1.4+-F67C9D?style=flat-square&labelColor=1E1F1E&logo=bun&logoColor=white" />
   <img alt="Language: TypeScript" src="https://img.shields.io/badge/TypeScript-strict-F67C9D?style=flat-square&labelColor=1E1F1E&logo=typescript&logoColor=white" />
 </p>
@@ -128,4 +128,4 @@ flowchart LR
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, code conventions, and testing guidelines.
 - Read [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
-- Licensed under [Apache-2.0](LICENSE).
+- Licensed under [AGPL-3.0](LICENSE).

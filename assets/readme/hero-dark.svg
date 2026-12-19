@@ -14,6 +14,6 @@
     Headless workflow automation <tspan fill="#F67C9D">built on Bun.</tspan>
   </text>
   <text x="600" y="242" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="500" fill="#A8A8A8">
-    YAML workflows · Extensible nodes · Apache-2.0
+    YAML workflows · Extensible nodes · AGPL-3.0
   </text>
 </svg>

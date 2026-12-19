@@ -17,6 +17,7 @@
       "dependencies": {
         "@notch/core": "workspace:*",
         "@notch/node-api": "workspace:*",
+        "@notch/platform": "workspace:*",
         "@notch/workflow": "workspace:*",
         "commander": "15.1.0",
       },
@@ -33,6 +34,16 @@
       "name": "@notch/node-api",
       "version": "1.1.0",
     },
+    "packages/platform": {
+      "name": "@notch/platform",
+      "version": "1.1.0",
+      "dependencies": {
+        "@notch/core": "workspace:*",
+        "@notch/node-api": "workspace:*",
+        "@notch/workflow": "workspace:*",
+        "preact": "^10.27.2",
+      },
+    },
     "packages/workflow": {
       "name": "@notch/workflow",
       "version": "1.1.0",
@@ -45,6 +56,8 @@
 
     "@notch/node-api": ["@notch/node-api@workspace:packages/node-api"],
 
+    "@notch/platform": ["@notch/platform@workspace:packages/platform"],
+
     "@notch/workflow": ["@notch/workflow@workspace:packages/workflow"],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
@@ -54,6 +67,8 @@
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
     "commander": ["commander@15.1.0", "", {}, "sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ=="],
+
+    "preact": ["preact@10.29.8", "", { "peerDependencies": { "preact-render-to-string": ">=5" }, "optionalPeers": ["preact-render-to-string"] }, "sha512-ej2aVZ+vZ8WO7tvlQWRM9N63A0KzF9q4mWJfDUHgYaIofWY9hu74QdnQrjoPMmZi2/nZ5gN0bJCQF49xQqx09Q=="],
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
   }

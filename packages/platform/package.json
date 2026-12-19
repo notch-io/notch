@@ -1,0 +1,21 @@
+{
+  "name": "@notch/platform",
+  "version": "1.1.0",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@notch/node-api": "workspace:*",
+    "@notch/workflow": "workspace:*",
+    "@notch/core": "workspace:*",
+    "preact": "^10.27.2"
+  },
+  "scripts": {
+    "build:ui": "bun build --compile --target=browser --minify ./src/ui/index.html --outdir=./dist/ui",
+    "check": "bun check",
+    "test": "bun test",
+    "build": "bun run build:ui && bun build ./src/index.ts --outdir ./dist --target bun"
+  }
+}

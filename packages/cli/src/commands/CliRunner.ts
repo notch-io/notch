@@ -10,6 +10,7 @@ import { RegistryStore } from "../registry/index.ts";
 import type { ICliContext, ICliIo } from "./CliContext.ts";
 import { registerDaemonCommands } from "./DaemonCommands.ts";
 import { registerNodesCommands } from "./NodesCommands.ts";
+import { registerPlatformCommands } from "./PlatformCommands.ts";
 import { registerRunCommands } from "./RunCommands.ts";
 import { registerWorkflowCommands } from "./WorkflowCommands.ts";
 
@@ -43,6 +44,7 @@ function createProgram(ctx: ICliContext): Command {
   registerDaemonCommands(program, ctx);
   registerWorkflowCommands(program, ctx);
   registerNodesCommands(program, ctx);
+  registerPlatformCommands(program, ctx);
 
   return program;
 }

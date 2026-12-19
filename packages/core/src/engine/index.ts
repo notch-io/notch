@@ -19,7 +19,10 @@ export {
   toItemError,
 } from "./RetryPolicy.ts";
 export {
+  type INodeIoSnapshot,
   type INodeRunSummary,
+  type ISingleNodeRunOptions,
+  type ISingleNodeRunResult,
   type IWorkflowRunOptions,
   type IWorkflowRunResult,
   WorkflowExecutor,

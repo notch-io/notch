@@ -16,6 +16,7 @@ import { RunContext, TriggerContext } from "../context/index.ts";
 import {
   buildSecretList,
   ExecutionLogWriter,
+  redactLogValue,
   redactText,
 } from "../logging/index.ts";
 import type { NodeRegistry } from "../registry/index.ts";
@@ -43,6 +44,12 @@ export interface INodeRunSummary {
   itemsOut: number;
 }
 
+/** Redacted input/output port snapshot captured for a single node during editor test runs. */
+export interface INodeIoSnapshot {
+  inputs: Record<string, Item[]>;
+  outputs: Record<string, Item[]>;
+}
+
 /** Options passed to `WorkflowExecutor.run()`. */
 export interface IWorkflowRunOptions {
   /** Entry trigger or webhook node name (defaults to first entry node). */
@@ -65,6 +72,18 @@ export interface IWorkflowRunOptions {
   workflowCallStack?: string[];
   /** Prevents recursive `errorWorkflow` invocations. */
   isErrorWorkflow?: boolean;
+  /**
+   * Ephemeral in-memory pinned outputs supplied by the editor platform.
+   * When present, matching nodes emit these items instead of executing.
+   * Never persisted to workflow YAML.
+   */
+  pinnedOutputs?: Record<string, Record<string, Item[]>>;
+  /**
+   * When `true`, captures secret-redacted per-node input/output snapshots on
+   * the run result for editor inspection. Defaults to `false` so production
+   * daemon runs retain zero-retention eviction.
+   */
+  captureNodeOutputs?: boolean;
 }
 
 /** Non-throwing structured result returned by `WorkflowExecutor.run()`. */
@@ -79,6 +98,37 @@ export interface IWorkflowRunResult {
   nodes: INodeRunSummary[];
   executedNodes: string[];
   evictedNodes: string[];
+  /** Present only when `captureNodeOutputs: true`. All values are secret-redacted. */
+  nodeOutputs?: Record<string, INodeIoSnapshot>;
+}
+
+/** Options passed to `WorkflowExecutor.runSingleNode()`. */
+export interface ISingleNodeRunOptions {
+  /** Input items keyed by input port name. */
+  inputPorts?: Record<string, Item[]>;
+  /** Optional upstream flat outputs for `$('NodeName')` back-references. */
+  upstreamOutputs?: Record<string, Item[]>;
+  /** External environment override (filtered by `workflow.env`). */
+  env?: Record<string, string | undefined>;
+  /** Secrets/credentials map from `~/.notch/secrets.yaml`. */
+  creds?: Record<string, JsonValue>;
+  /** External cancellation signal. */
+  abortSignal?: AbortSignal;
+  /** Optional home directory override for `@data/` and `state/`. */
+  homeDir?: string;
+}
+
+/** Non-throwing structured result returned by `WorkflowExecutor.runSingleNode()`. */
+export interface ISingleNodeRunResult {
+  runId: string;
+  ok: boolean;
+  status: "success" | "failed" | "canceled";
+  ms: number;
+  itemsIn: number;
+  itemsOut: number;
+  inputs: Record<string, Item[]>;
+  outputs: Record<string, Item[]>;
+  error?: { message: string; node: string; code?: string | number };
 }
 
 /**
@@ -197,6 +247,21 @@ export class WorkflowExecutor {
     const lineageStore = new LineageStore();
     const nodePortOutputs = new Map<string, Record<string, Item[]>>();
     const nodeFlatOutputs = new Map<string, Item[]>();
+    const capturedNodeOutputs: Record<string, INodeIoSnapshot> | undefined =
+      options.captureNodeOutputs ? {} : undefined;
+    const captureIo = (
+      name: string,
+      inputs: Record<string, Item[]>,
+      outputs: Record<string, Item[]>,
+    ) => {
+      if (!capturedNodeOutputs) return;
+      capturedNodeOutputs[name] = {
+        inputs: redactLogValue(inputs, secretList) as Record<string, Item[]>,
+        outputs: redactLogValue(outputs, secretList) as Record<string, Item[]>,
+      };
+    };
+    const withCaptured = (res: IWorkflowRunResult): IWorkflowRunResult =>
+      capturedNodeOutputs ? { ...res, nodeOutputs: capturedNodeOutputs } : res;
 
     let responded = false;
     const handleRespond = (res: HttpResponse) => {
@@ -264,6 +329,47 @@ export class WorkflowExecutor {
           itemsIn = initialItems.length;
         }
 
+        // Ephemeral in-memory pinned output override supplied by the platform UI
+        const pinnedForNode = options.pinnedOutputs?.[nodeName];
+        if (pinnedForNode) {
+          const outNames = compiled.resolvedOutputs ?? ["main"];
+          const pinnedPorts: Record<string, Item[]> = {};
+          for (const outName of outNames) {
+            pinnedPorts[outName] = pinnedForNode[outName] ?? [];
+          }
+          const outArrays = outNames.map((n) => pinnedPorts[n] ?? []);
+          const itemsOut = outArrays.reduce((sum, arr) => sum + arr.length, 0);
+          nodePortOutputs.set(nodeName, pinnedPorts);
+          nodeFlatOutputs.set(nodeName, outArrays.flat());
+          lineageStore.recordNodeOutputs(
+            nodeName,
+            outArrays,
+            inputPorts,
+            inputOrigins,
+          );
+          captureIo(nodeName, inputPorts, pinnedPorts);
+          executedNodes.push(nodeName);
+          lastNodeOutput = outArrays;
+          if (itemsOut > 0) lastNonEmptyOutput = outArrays;
+          nodesSummary.push({
+            name: nodeName,
+            status: "success",
+            ms: Date.now() - startMs,
+            itemsIn,
+            itemsOut,
+          });
+          this.releaseAtStep(
+            i,
+            releaseByIndex,
+            retainAllForLineage,
+            nodePortOutputs,
+            nodeFlatOutputs,
+            binaryStore,
+            evictedNodes,
+          );
+          continue;
+        }
+
         // Skip non-entry nodes when every input port is empty
         if (!isEntry && itemsIn === 0) {
           const emptyPorts: Record<string, Item[]> = {};
@@ -272,6 +378,7 @@ export class WorkflowExecutor {
           }
           nodePortOutputs.set(nodeName, emptyPorts);
           nodeFlatOutputs.set(nodeName, []);
+          captureIo(nodeName, inputPorts, emptyPorts);
           nodesSummary.push({
             name: nodeName,
             status: "skipped",
@@ -308,6 +415,7 @@ export class WorkflowExecutor {
           }
           nodePortOutputs.set(nodeName, outPorts);
           nodeFlatOutputs.set(nodeName, forwarded);
+          captureIo(nodeName, inputPorts, outPorts);
           lineageStore.recordNodeOutputs(
             nodeName,
             (compiled.resolvedOutputs ?? ["main"]).map(
@@ -382,6 +490,7 @@ export class WorkflowExecutor {
           };
           nodePortOutputs.set(nodeName, outPorts);
           nodeFlatOutputs.set(nodeName, emittedItems);
+          captureIo(nodeName, inputPorts, outPorts);
           lineageStore.recordNodeOutputs(nodeName, [emittedItems], {}, {});
           executedNodes.push(nodeName);
           lastNodeOutput = [emittedItems];
@@ -580,6 +689,7 @@ export class WorkflowExecutor {
 
         // Success or handled failure (`continue` / `error`)
         nodePortOutputs.set(nodeName, invRes.portOutputs);
+        captureIo(nodeName, inputPorts, invRes.portOutputs);
         const outArrays = (compiled.resolvedOutputs ?? ["main"]).map(
           (n) => invRes.portOutputs[n] ?? [],
         );
@@ -637,7 +747,7 @@ export class WorkflowExecutor {
       // Commit buffered state atomically ONLY after full run success
       await stateStore.commit();
 
-      return {
+      return withCaptured({
         runId,
         ok: true,
         status: "success",
@@ -647,7 +757,7 @@ export class WorkflowExecutor {
         nodes: nodesSummary,
         executedNodes,
         evictedNodes,
-      };
+      });
     } catch (err) {
       const msg = redactText(
         err instanceof Error ? err.message : String(err),
@@ -673,6 +783,266 @@ export class WorkflowExecutor {
       };
     } finally {
       clearTimeout(workflowTimeout);
+      options.abortSignal?.removeEventListener("abort", onExternalAbort);
+    }
+  }
+
+  /**
+   * Executes a single node in isolation using supplied input items and optional
+   * upstream outputs for `$('NodeName')` references. Never throws; outputs and
+   * errors are secret-redacted. Used by `@notch/platform`'s "Execute Node" button.
+   */
+  async runSingleNode(
+    workflow: ICompiledWorkflow,
+    nodeName: string,
+    options: ISingleNodeRunOptions = {},
+  ): Promise<ISingleNodeRunResult> {
+    const runId = crypto.randomUUID();
+    const startMs = Date.now();
+    const compiled = workflow.nodes.get(nodeName);
+    if (!compiled) {
+      return {
+        runId,
+        ok: false,
+        status: "failed",
+        ms: 0,
+        itemsIn: 0,
+        itemsOut: 0,
+        inputs: {},
+        outputs: {},
+        error: {
+          message: `Node "${nodeName}" not found in workflow`,
+          node: nodeName,
+        },
+      };
+    }
+
+    const rawEnv = options.env ?? process.env;
+    const env: Record<string, string | undefined> = {};
+    if (workflow.env) {
+      for (const key of workflow.env) {
+        if (rawEnv[key] !== undefined) {
+          env[key] = rawEnv[key];
+        }
+      }
+    }
+    const creds = options.creds ?? {};
+    const extraSecrets: string[] = [];
+    for (const [paramName, paramSchema] of Object.entries(
+      compiled.schema.params,
+    )) {
+      if (paramSchema.secret) {
+        const val = compiled.definition.params?.[paramName];
+        if (typeof val === "string" && !val.trim().startsWith("={{")) {
+          extraSecrets.push(val);
+        }
+      }
+    }
+    const secretList = buildSecretList(env, creds, extraSecrets);
+    const firstInputPort = compiled.resolvedInputs?.[0] ?? "main";
+    const firstOutputPort = compiled.resolvedOutputs?.[0] ?? "main";
+
+    const inputPorts: Record<string, Item[]> = {};
+    for (const p of compiled.resolvedInputs ?? ["main"]) {
+      inputPorts[p] = options.inputPorts?.[p] ?? [];
+    }
+    if (
+      options.inputPorts &&
+      Object.keys(options.inputPorts).length > 0 &&
+      Object.values(inputPorts).every((a) => a.length === 0)
+    ) {
+      const firstSupplied = Object.values(options.inputPorts)[0];
+      if (firstSupplied) inputPorts[firstInputPort] = firstSupplied;
+    }
+    const itemsIn = Object.values(inputPorts).reduce(
+      (sum, arr) => sum + arr.length,
+      0,
+    );
+    const redactedInputs = redactLogValue(inputPorts, secretList) as Record<
+      string,
+      Item[]
+    >;
+
+    const runController = new AbortController();
+    const timeout = setTimeout(
+      () => runController.abort(),
+      compiled.definition.timeoutMs ?? workflow.timeoutMs,
+    );
+    const onExternalAbort = () => runController.abort();
+    if (options.abortSignal) {
+      if (options.abortSignal.aborted) {
+        runController.abort();
+      } else {
+        options.abortSignal.addEventListener("abort", onExternalAbort, {
+          once: true,
+        });
+      }
+    }
+
+    try {
+      const registered = await this.registry.resolve(compiled.definition.type);
+      if (compiled.schema.kind === "trigger") {
+        let emittedItems: Item[] = [{ json: {} }];
+        if (registered?.implementation?.start) {
+          let captured: Item[] | undefined;
+          const trigCtx = new TriggerContext({
+            node: compiled,
+            mode: "manual",
+            signal: runController.signal,
+            creds,
+            env,
+            expressionCache: workflow.parsedExpressions,
+            pathContext: {
+              workflowName: workflow.name,
+              ...(workflow.sourcePath
+                ? { workflowSourcePath: workflow.sourcePath }
+                : {}),
+              ...(options.homeDir ? { homeDir: options.homeDir } : {}),
+            },
+            onEmit: async (items) => {
+              if (captured === undefined) captured = items;
+              return { accepted: true };
+            },
+            onFail: () => {},
+          });
+          const handle = await registered.implementation.start(trigCtx);
+          await handle.triggerNow?.();
+          await handle.stop?.();
+          if (captured !== undefined) emittedItems = captured;
+        }
+        const outPorts = { [firstOutputPort]: emittedItems };
+        return {
+          runId,
+          ok: true,
+          status: "success",
+          ms: Date.now() - startMs,
+          itemsIn,
+          itemsOut: emittedItems.length,
+          inputs: redactedInputs,
+          outputs: redactLogValue(outPorts, secretList) as Record<
+            string,
+            Item[]
+          >,
+        };
+      }
+
+      if (!registered?.implementation?.run) {
+        return {
+          runId,
+          ok: false,
+          status: "failed",
+          ms: Date.now() - startMs,
+          itemsIn,
+          itemsOut: 0,
+          inputs: redactedInputs,
+          outputs: {},
+          error: {
+            message: `Node type "${compiled.definition.type}" is missing a run() implementation`,
+            node: nodeName,
+          },
+        };
+      }
+
+      const binaryStore = new BinaryStore(
+        workflow.maxBinaryBytes,
+        workflow.maxRunBinaryBytes,
+      );
+      const stateStore = new StateStore(workflow.name, options.homeDir, false);
+      const lineageStore = new LineageStore();
+      const inputOrigins: Record<string, ItemOrigin[]> = {};
+      for (const [port, items] of Object.entries(inputPorts)) {
+        inputOrigins[port] = items.map((_, idx) => ({
+          node: "input",
+          index: idx,
+        }));
+      }
+      const upstreamMap = new Map<string, Item[]>(
+        Object.entries(options.upstreamOutputs ?? {}),
+      );
+
+      const invRes = await invokeActionNode({
+        workflow,
+        compiled,
+        runFn: registered.implementation.run,
+        inputPorts,
+        inputOrigins,
+        firstInputPort,
+        firstOutputPort,
+        workflowSignal: runController.signal,
+        lineageStore,
+        onCleanupError: () => {},
+        createContext: (nodeSignal) =>
+          new RunContext({
+            node: compiled,
+            inputPorts,
+            inputOrigins,
+            firstInputPort,
+            firstOutputPort,
+            runId,
+            now: new Date().toISOString(),
+            signal: nodeSignal,
+            env,
+            creds,
+            expressionCache: workflow.parsedExpressions,
+            pathContext: {
+              workflowName: workflow.name,
+              ...(workflow.sourcePath
+                ? { workflowSourcePath: workflow.sourcePath }
+                : {}),
+              ...(options.homeDir ? { homeDir: options.homeDir } : {}),
+            },
+            binaryStore,
+            stateStore,
+            lineageStore,
+            getNodeOutput: (name) => upstreamMap.get(name),
+            onLog: () => {},
+            onRespond: () => {},
+            onRunSubWorkflow: async () => [],
+          }),
+      });
+
+      const redactedOutputs = redactLogValue(
+        invRes.portOutputs,
+        secretList,
+      ) as Record<string, Item[]>;
+      const redactedErr = invRes.error
+        ? {
+            ...invRes.error,
+            message: redactText(invRes.error.message, secretList),
+          }
+        : undefined;
+
+      return {
+        runId,
+        ok: invRes.status === "success",
+        status: invRes.status,
+        ms: Date.now() - startMs,
+        itemsIn,
+        itemsOut: invRes.itemsOut,
+        inputs: redactedInputs,
+        outputs: redactedOutputs,
+        ...(redactedErr ? { error: redactedErr } : {}),
+      };
+    } catch (err) {
+      return {
+        runId,
+        ok: false,
+        status: runController.signal.aborted ? "canceled" : "failed",
+        ms: Date.now() - startMs,
+        itemsIn,
+        itemsOut: 0,
+        inputs: redactedInputs,
+        outputs: {},
+        error: {
+          message: redactText(
+            err instanceof Error ? err.message : String(err),
+            secretList,
+          ),
+          node: nodeName,
+        },
+      };
+    } finally {
+      clearTimeout(timeout);
       options.abortSignal?.removeEventListener("abort", onExternalAbort);
     }
   }

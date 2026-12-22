@@ -1,11 +1,12 @@
 /**
- * 3-pane Node Details View modal (`Input | Settings | Output`) matching n8n's
- * `NodeDetailsView.vue` (inset 24px, radius 16px, center pane 420px).
+ * 3-pane Node Details View modal (`Input | Settings | Output`).
  *
  * @module @notch/platform/ui/ndv
  */
 
-import { useState } from "preact/hooks";
+import type { Item } from "@notch/node-api";
+import { useEffect, useMemo, useState } from "preact/hooks";
+import { CloseIcon } from "../layout/index.ts";
 import { useEditor } from "../state/index.ts";
 import { DataPane } from "./DataPane.tsx";
 import { NodeSettingsPane } from "./NodeSettingsPane.tsx";
@@ -16,6 +17,7 @@ export function NdvModal({ nodeName }: { nodeName: string }) {
     workflow,
     schemas,
     nodeIo,
+    nodeErrors,
     pinnedOutputs,
     isRunning,
     setNdvNodeName,
@@ -30,6 +32,10 @@ export function NdvModal({ nodeName }: { nodeName: string }) {
   const [nameDraft, setNameDraft] = useState(nodeName);
   const [editingPin, setEditingPin] = useState(false);
 
+  useEffect(() => {
+    setNameDraft(nodeName);
+  }, [nodeName]);
+
   if (!node) return null;
 
   const schema = schemas.get(node.type);
@@ -38,6 +44,23 @@ export function NdvModal({ nodeName }: { nodeName: string }) {
   const outputPorts = pinned ?? io?.outputs;
   const firstOutPort =
     (Array.isArray(schema?.outputs) ? schema.outputs[0] : undefined) ?? "main";
+
+  const resolvedInputs = useMemo(() => {
+    if (io?.inputs && Object.keys(io.inputs).length > 0) return io.inputs;
+    const ports: Record<string, Item[]> = {};
+    for (const conn of workflow.connections) {
+      if (conn.to !== nodeName) continue;
+      const upstream = pinnedOutputs[conn.from] ?? nodeIo[conn.from]?.outputs;
+      if (!upstream) continue;
+      const outKey =
+        typeof conn.fromOutput === "string" ? conn.fromOutput : "main";
+      const inKey = typeof conn.toInput === "string" ? conn.toInput : "main";
+      const items =
+        upstream[outKey] ?? upstream[Object.keys(upstream)[0] ?? "main"] ?? [];
+      ports[inKey] = [...(ports[inKey] ?? []), ...items];
+    }
+    return Object.keys(ports).length > 0 ? ports : undefined;
+  }, [io?.inputs, nodeIo, nodeName, pinnedOutputs, workflow.connections]);
 
   return (
     <div
@@ -73,22 +96,27 @@ export function NdvModal({ nodeName }: { nodeName: string }) {
             class="btn btn-sm btn-ghost"
             onClick={() => setNdvNodeName(undefined)}
           >
-            ✕ Close
+            <CloseIcon size={14} />
+            Close
           </button>
         </header>
 
         <div class="ndv-panes">
           <DataPane
             title="Input"
-            ports={io?.inputs}
-            emptyHint="Run the workflow or upstream node to inspect input items."
+            ports={resolvedInputs}
+            emptyHint="Run the workflow or upstream node (or pin upstream output) to inspect input items."
           />
 
           <NodeSettingsPane
             node={node}
             schema={schema}
             isRunning={isRunning}
-            onExecute={() => void executeNode(nodeName)}
+            error={nodeErrors[nodeName]}
+            onExecute={() => {
+              setEditingPin(false);
+              void executeNode(nodeName);
+            }}
             onChange={(updater) => updateNode(nodeName, updater)}
           />
 

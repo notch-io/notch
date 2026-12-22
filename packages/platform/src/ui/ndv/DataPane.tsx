@@ -1,11 +1,12 @@
 /**
- * Input/Output data viewer pane matching n8n's `RunData.vue` (JSON & Table views).
+ * Input/Output data viewer pane (JSON tree & Table views).
  *
  * @module @notch/platform/ui/ndv
  */
 
 import type { Item } from "@notch/node-api";
 import { useMemo, useState } from "preact/hooks";
+import { JsonExprTree, startExprDrag } from "./JsonExprTree.tsx";
 
 export interface IDataPaneProps {
   title: string;
@@ -48,7 +49,7 @@ export function DataPane({
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           <strong
             style={{
-              fontSize: "12px",
+              fontSize: "13px",
               textTransform: "uppercase",
               letterSpacing: "0.04em",
             }}
@@ -114,7 +115,7 @@ export function DataPane({
           </div>
         )}
         {!children && items.length > 0 && view === "json" && (
-          <pre class="json-pre">{JSON.stringify(items, null, 2)}</pre>
+          <JsonExprTree items={items} />
         )}
         {!children && items.length > 0 && view === "table" && (
           <table class="data-table">
@@ -122,7 +123,15 @@ export function DataPane({
               <tr>
                 <th>#</th>
                 {columns.map((c) => (
-                  <th key={c}>{c}</th>
+                  <th
+                    key={c}
+                    draggable
+                    style={{ cursor: "grab" }}
+                    title={`Drag to map {{ $json.${c} }}`}
+                    onDragStart={(e) => startExprDrag(e, [c])}
+                  >
+                    {c}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -133,7 +142,12 @@ export function DataPane({
                   {columns.map((c) => {
                     const val = item.json[c];
                     return (
-                      <td key={c}>
+                      <td
+                        key={c}
+                        draggable
+                        style={{ cursor: "grab" }}
+                        onDragStart={(e) => startExprDrag(e, [c])}
+                      >
                         {val === undefined
                           ? ""
                           : typeof val === "object"

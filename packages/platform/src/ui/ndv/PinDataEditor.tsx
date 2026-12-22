@@ -6,6 +6,7 @@
 
 import type { Item } from "@notch/node-api";
 import { useState } from "preact/hooks";
+import { handleTextareaTab } from "./TextEditUtils.ts";
 
 export interface IPinDataEditorProps {
   initialItems: Item[];
@@ -66,17 +67,17 @@ export function PinDataEditor({
       }}
     >
       <div class="form-hint">
-        Pinned output stays <strong>in memory only</strong> for this editor
-        session and is never exported to YAML.
+        Use sample JSON items as mock output for this node while testing.
       </div>
       <textarea
         class="field-textarea"
         style={{ flex: 1, minHeight: "220px" }}
         value={text}
+        onKeyDown={(e) => handleTextareaTab(e, setText)}
         onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
       />
       {error && (
-        <div style={{ color: "var(--color-danger)", fontSize: "12px" }}>
+        <div style={{ color: "var(--color-danger)", fontSize: "13px" }}>
           {error}
         </div>
       )}
@@ -89,7 +90,7 @@ export function PinDataEditor({
           class="btn btn-sm btn-primary"
           onClick={handleSave}
         >
-          Pin in memory
+          Save Pin
         </button>
       </div>
     </div>

@@ -353,9 +353,47 @@ export async function startPlatformServer(
           const parsed = await readJsonBody<IRunSingleNodeRequest>(req);
           if (!parsed.ok) return parsed.response;
           const registry = await loadRegistry(runtime);
-          const validated = validateWorkflowInput(
-            { workflow: parsed.data.workflow },
-            (t) => registry.getSchema(t),
+          const rawWf = parsed.data.workflow;
+          const keepNames = new Set<string>([parsed.data.nodeName]);
+          let added = true;
+          while (added) {
+            added = false;
+            for (const c of rawWf.connections) {
+              if (keepNames.has(c.to) && !keepNames.has(c.from)) {
+                keepNames.add(c.from);
+                added = true;
+              }
+            }
+          }
+          const scopedNodes = rawWf.nodes.filter((n) => keepNames.has(n.name));
+          const scopedConns = rawWf.connections.filter(
+            (c) => keepNames.has(c.from) && keepNames.has(c.to),
+          );
+          const hasStarter = scopedNodes.some((n) => {
+            const k = registry.getSchema(n.type)?.kind;
+            return k === "trigger" || k === "webhook";
+          });
+          if (!hasStarter && scopedNodes.length > 0) {
+            const trigSchema = registry
+              .listSchemas()
+              .find((s) => s.kind === "trigger");
+            if (trigSchema) {
+              const incomingSet = new Set(scopedConns.map((c) => c.to));
+              const roots = scopedNodes.filter((n) => !incomingSet.has(n.name));
+              const synName = "__notch_manual_trigger__";
+              scopedNodes.unshift({ name: synName, type: trigSchema.name });
+              for (const r of roots) {
+                scopedConns.push({ from: synName, to: r.name });
+              }
+            }
+          }
+          const scopedWf = {
+            ...rawWf,
+            nodes: scopedNodes,
+            connections: scopedConns,
+          };
+          const validated = validateWorkflowInput({ workflow: scopedWf }, (t) =>
+            registry.getSchema(t),
           );
           if (!validated.ok || !validated.compiled) {
             return jsonResponse(

@@ -1,6 +1,6 @@
 /**
- * Center 420px Settings pane inside the 3-pane NDV modal matching n8n's
- * `NodeSettings.vue` (Parameters | Settings tabs + Execute Node button).
+ * Center Settings pane inside the 3-pane NDV modal (`Parameters | Settings` tabs
+ * and `Execute node` action).
  *
  * @module @notch/platform/ui/ndv
  */
@@ -14,6 +14,7 @@ export interface INodeSettingsPaneProps {
   node: IWorkflowNodeDefinition;
   schema: IActionSchema | undefined;
   isRunning: boolean;
+  error?: string | undefined;
   onExecute: () => void;
   onChange: (
     updater: (n: IWorkflowNodeDefinition) => IWorkflowNodeDefinition,
@@ -24,6 +25,7 @@ export function NodeSettingsPane({
   node,
   schema,
   isRunning,
+  error,
   onExecute,
   onChange,
 }: INodeSettingsPaneProps) {
@@ -60,6 +62,7 @@ export function NodeSettingsPane({
       </div>
 
       <div class="ndv-pane-body">
+        {error && <div class="ndv-error-banner">{error}</div>}
         {tab === "params" ? (
           <SchemaForm
             schema={schema}

@@ -1,0 +1,413 @@
+/* Canvas Viewport & Edges */
+.canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--canvas-bg);
+  user-select: none;
+}
+
+.canvas-viewport {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+
+.canvas-edges-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.canvas-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 24px;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.canvas-edge-path {
+  fill: none;
+  stroke: var(--edge-stroke);
+  stroke-width: 2px;
+  stroke-linecap: square;
+  transition: stroke 120ms ease;
+}
+
+.canvas-edge-group:hover .canvas-edge-path {
+  stroke: var(--edge-stroke-hover);
+}
+
+.canvas-edge-path.status-success {
+  stroke: var(--color-success);
+}
+
+.canvas-edge-path.status-pinned {
+  stroke: var(--color-pinned);
+}
+
+.canvas-edge-delete {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-color);
+  background: var(--plus-bg);
+  color: var(--plus-fg);
+  box-shadow: var(--shadow-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+.canvas-edge-delete.visible,
+.canvas-edge-delete:hover {
+  opacity: 1;
+}
+
+/* Canvas Node */
+.canvas-node-wrapper {
+  position: absolute;
+  width: var(--node-size);
+  height: var(--node-size);
+}
+
+.canvas-node-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--node-bg);
+  border: 1.5px solid var(--node-border);
+  border-radius: var(--node-radius);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.canvas-node-card:active {
+  cursor: grabbing;
+}
+
+.canvas-node-card.trigger {
+  border-radius: var(--node-trigger-radius);
+}
+
+.canvas-node-card.selected {
+  box-shadow: 0 0 0 6px var(--canvas-selected-halo);
+}
+
+.canvas-node-card.status-success {
+  border-width: 2px;
+  border-color: var(--color-success);
+}
+
+.canvas-node-card.status-error,
+.canvas-node-card.status-failed {
+  border-width: 2px;
+  border-color: var(--color-danger);
+}
+
+.canvas-node-card.status-pinned {
+  border-width: 2px;
+  border-color: var(--color-pinned);
+}
+
+.canvas-node-card.disabled {
+  border-color: var(--node-border-disabled);
+  opacity: 0.72;
+}
+
+.canvas-node-card.disabled::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 1px);
+  left: -6px;
+  width: calc(100% + 12px);
+  height: 1.5px;
+  background: var(--text-muted);
+  pointer-events: none;
+}
+
+.canvas-node-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  z-index: -1;
+  background: conic-gradient(
+    var(--color-brand),
+    var(--color-brand-soft),
+    var(--color-brand)
+  );
+  animation: notch-spin 1.5s linear infinite;
+}
+
+.canvas-node-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--node-icon);
+  user-select: none;
+}
+
+.canvas-node-glyph.trigger,
+.canvas-node-glyph.webhook {
+  color: var(--color-brand);
+}
+
+.canvas-node-status-icon {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.canvas-node-settings-icons {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  color: var(--text-muted);
+}
+
+.canvas-node-label-wrap {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 8px;
+  width: max-content;
+  min-width: 120px;
+  max-width: 210px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.canvas-node-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.3;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-node-subtitle {
+  margin-top: 3px;
+  font-size: var(--font-size-2xs);
+  line-height: 1.35;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Handles, Plus Stub & Hover Toolbar */
+.canvas-handle {
+  position: absolute;
+  width: var(--handle-size);
+  height: var(--handle-size);
+  border-radius: 50%;
+  background: var(--handle-bg);
+  border: 1.5px solid var(--handle-border);
+  cursor: crosshair;
+  z-index: 4;
+  transition:
+    transform 100ms ease,
+    border-color 100ms ease,
+    background 100ms ease;
+}
+
+.canvas-handle.input {
+  left: 0;
+  transform: translate(-50%, -50%);
+}
+
+.canvas-handle.output {
+  right: 0;
+  transform: translate(50%, -50%);
+}
+
+.canvas-handle.output:hover {
+  transform: translate(50%, -50%) scale(1.35);
+  background: var(--handle-hover-bg);
+  border-color: var(--handle-hover-border);
+}
+
+.canvas-handle-label {
+  position: absolute;
+  font-size: var(--font-size-2xs);
+  color: var(--canvas-label);
+  background: var(--canvas-label-bg);
+  padding: 1px 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.canvas-plus-stub {
+  position: absolute;
+  left: 100%;
+  display: flex;
+  align-items: center;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.canvas-plus-line {
+  width: 44px;
+  height: 2px;
+  background: var(--edge-stroke);
+}
+
+.canvas-plus-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-2xs);
+  border: 1px solid var(--border-strong);
+  background: var(--plus-bg);
+  color: var(--plus-fg);
+  box-shadow: var(--shadow-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.canvas-plus-btn:hover {
+  border-color: var(--color-brand);
+  color: var(--color-brand);
+}
+
+.node-hover-toolbar {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding-bottom: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease-in;
+  z-index: 10;
+}
+
+.canvas-node-wrapper:hover .node-hover-toolbar,
+.node-hover-toolbar.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.node-hover-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface-0);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Empty State & Floating Controls */
+.canvas-empty-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  pointer-events: none;
+}
+
+.canvas-empty-box {
+  width: 112px;
+  height: 112px;
+  border-radius: var(--radius-lg);
+  border: 2px dashed var(--border-strong);
+  background: var(--node-bg);
+  color: var(--text-muted);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  transition:
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 140ms ease;
+}
+
+.canvas-empty-box:hover {
+  border-color: var(--color-brand);
+  color: var(--color-brand);
+  transform: translateY(-2px);
+}
+
+.canvas-controls {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface-0);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+  z-index: 10;
+}
+
+.canvas-run-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 10;
+}
+
+.canvas-run-bar .btn {
+  height: 42px;
+  padding: 0 22px;
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-sm);
+  box-shadow: var(--shadow-md);
+}
+
+.canvas-add-fab {
+  position: absolute;
+  right: 20px;
+  top: 20px;
+  z-index: 10;
+}
+
+.canvas-add-fab .btn {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+}

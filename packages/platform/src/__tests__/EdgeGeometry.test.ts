@@ -29,7 +29,7 @@ describe("EdgeGeometry & AutoLayout", () => {
 
     expect(layout.Start!.x).toBeLessThan(layout.Fetch!.x);
     expect(layout.Fetch!.x).toBeLessThan(layout.Post!.x);
-    expect(layout.Fetch!.x).toBe(-48);
+    expect(layout.Fetch!.x).toBe(-52);
     expect(layout.Start!.y).toBe(layout.Fetch!.y);
   });
 });

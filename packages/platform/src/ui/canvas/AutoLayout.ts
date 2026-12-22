@@ -1,5 +1,5 @@
 /**
- * Pure in-memory centered layout helper matching n8n's `224px` horizontal step.
+ * Pure in-memory centered layout helper for workflow canvas nodes.
  * Positions are never persisted to YAML; every load/reload re-centers nodes cleanly.
  *
  * @module @notch/platform/ui/canvas
@@ -13,10 +13,10 @@ export interface ICanvasPoint {
   y: number;
 }
 
-/** Exact n8n horizontal/vertical node dimensions. */
-export const canvasNodeSize = 96;
-export const canvasHorizontalStep = 224;
-export const canvasVerticalStep = 148;
+/** Horizontal and vertical node dimensions for canvas layout. */
+export const canvasNodeSize = 104;
+export const canvasHorizontalStep = 240;
+export const canvasVerticalStep = 160;
 
 /**
  * Computes an auto-arranged left-to-right row (or layered columns for branches)

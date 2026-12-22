@@ -1,6 +1,6 @@
 /*
- * Exact visual design tokens extracted from n8n (@n8n/design-system).
- * Supports both Light and Dark themes via [data-theme="light" | "dark"]
+ * Visual design tokens for Notch Platform (`@notch/platform`).
+ * Supports both Light and Dark themes via `[data-theme="light" | "dark"]`
  * and prefers-color-scheme fallback.
  */
 
@@ -9,20 +9,21 @@
 
   /* Typography */
   --font-family:
-    "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-family-mono:
-    "Geist Mono", ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    monospace;
 
-  --font-size-4xs: 0.5rem;
-  --font-size-3xs: 0.625rem;
-  --font-size-2xs: 0.75rem;
-  --font-size-xs: 0.8125rem;
-  --font-size-sm: 0.875rem;
-  --font-size-md: 1rem;
-  --font-size-lg: 1.125rem;
-  --font-size-xl: 1.25rem;
+  --font-size-4xs: 0.6875rem;
+  --font-size-3xs: 0.75rem;
+  --font-size-2xs: 0.8125rem;
+  --font-size-xs: 0.875rem;
+  --font-size-sm: 0.9375rem;
+  --font-size-md: 1.0625rem;
+  --font-size-lg: 1.25rem;
+  --font-size-xl: 1.375rem;
 
-  --font-weight-regular: 450;
+  --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-bold: 600;
 
@@ -38,35 +39,35 @@
   --spacing-xl: 32px;
 
   /* Radii */
-  --radius-4xs: 2px;
-  --radius-3xs: 4px;
-  --radius-2xs: 6px;
-  --radius-xs: 8px;
-  --radius-sm: 12px;
-  --radius-md: 14px;
-  --radius-lg: 16px;
+  --radius-4xs: 4px;
+  --radius-3xs: 6px;
+  --radius-2xs: 8px;
+  --radius-xs: 10px;
+  --radius-sm: 14px;
+  --radius-md: 18px;
+  --radius-lg: 22px;
   --radius-full: 9999px;
 
   /* Layout Dimensions */
-  --header-height: 65px;
-  --sidebar-width: 42px;
-  --sidebar-expanded-width: 200px;
-  --node-creator-width: 385px;
-  --logs-collapsed-height: 32px;
-  --logs-header-height: 36px;
-  --ndv-header-height: 42px;
+  --header-height: 68px;
+  --node-creator-width: 400px;
+  --logs-collapsed-height: 36px;
+  --logs-header-height: 40px;
+  --ndv-header-height: 50px;
 
   /* Node Geometry */
   --grid-size: 16px;
-  --node-size: 96px;
-  --node-radius: 16px;
-  --node-trigger-radius: 36px 16px 16px 36px;
-  --handle-size: 16px;
+  --node-size: 104px;
+  --node-radius: 20px;
+  --node-trigger-radius: 40px 20px 20px 40px;
+  --handle-size: 18px;
 
-  /* Brand & Status Primitives */
-  --color-coral: #ff6d5a;
-  --color-coral-soft: rgba(255, 109, 90, 0.2);
-  --color-pink-red: #ea4b71;
+  /* Brand & Status Primitives (Notch assets palette) */
+  --color-brand: #f67c9d;
+  --color-brand-hover: #ea6489;
+  --color-brand-contrast: #1e1f1e;
+  --color-brand-soft: rgba(246, 124, 157, 0.22);
+  --color-pink-red: #f67c9d;
   --color-orange-500: oklch(69.96% 0.202 44.44);
   --color-green-600: oklch(63.2% 0.186 147.37);
   --color-green-50: oklch(98.19% 0.0181 155.83);
@@ -93,11 +94,11 @@
   --color-pinned: var(--color-purple-600);
   --color-node-pink: var(--color-pink-red);
 
-  --canvas-bg: hsl(0, 0%, 96%);
-  --canvas-dot: oklch(68.3% 0 89.88);
-  --canvas-selected-halo: hsla(220, 47%, 30%, 0.1);
+  --canvas-bg: #fafafa;
+  --canvas-dot: #b0b0b0;
+  --canvas-selected-halo: rgba(246, 124, 157, 0.22);
   --canvas-label: oklch(55.55% 0 89.88);
-  --canvas-label-bg: hsla(0, 0%, 96%, 0.85);
+  --canvas-label-bg: rgba(250, 250, 250, 0.88);
 
   --node-bg: #ffffff;
   --node-border: oklch(0% 0 0 / 0.1);
@@ -122,10 +123,10 @@
   --ndv-bg: #ffffff;
   --backdrop-bg: oklch(0% 0 0 / 0.6);
 
-  --text-primary: oklch(20.46% 0 89.88);
-  --text-secondary: oklch(38.67% 0 89.88);
-  --text-muted: oklch(55.55% 0 89.88);
-  --text-disabled: oklch(68.3% 0 89.88);
+  --text-primary: #1e1f1e;
+  --text-secondary: #434543;
+  --text-muted: #5e605e;
+  --text-disabled: #8c8e8c;
 
   --border-color: oklch(0% 0 0 / 0.1);
   --border-strong: oklch(0% 0 0 / 0.2);
@@ -151,40 +152,40 @@
   --color-danger: var(--color-red-400);
   --bg-danger: var(--color-red-950);
   --color-pinned: var(--color-purple-500);
-  --color-node-pink: #f85d82;
+  --color-node-pink: #f67c9d;
 
-  --canvas-bg: oklch(20.46% 0 89.88);
-  --canvas-dot: oklch(38.67% 0 89.88);
-  --canvas-selected-halo: oklch(100% 0 89.88 / 0.4);
-  --canvas-label: oklch(68.3% 0 89.88);
-  --canvas-label-bg: oklch(20.46% 0 89.88 / 0.85);
+  --canvas-bg: #1e1f1e;
+  --canvas-dot: #6a6b6a;
+  --canvas-selected-halo: rgba(246, 124, 157, 0.28);
+  --canvas-label: #a8a8a8;
+  --canvas-label-bg: rgba(30, 31, 30, 0.88);
 
-  --node-bg: hsl(0, 0%, 17%);
-  --node-border: oklch(100% 0 89.88 / 0.15);
-  --node-border-disabled: oklch(31.71% 0 89.88);
-  --node-icon: oklch(79.21% 0 89.88);
+  --node-bg: #262726;
+  --node-border: rgba(250, 250, 250, 0.14);
+  --node-border-disabled: #343534;
+  --node-icon: #d4d4d4;
 
-  --handle-bg: hsl(0, 0%, 17%);
-  --handle-border: oklch(0.5 0 0);
-  --handle-hover-bg: oklch(38.67% 0 89.88);
-  --handle-hover-border: oklch(55.55% 0 89.88);
-  --plus-bg: hsl(0, 0%, 17%);
-  --plus-fg: oklch(90.67% 0 89.88);
+  --handle-bg: #262726;
+  --handle-border: #6a6b6a;
+  --handle-hover-bg: #363736;
+  --handle-hover-border: #a8a8a8;
+  --plus-bg: #262726;
+  --plus-fg: #fafafa;
 
-  --edge-stroke: oklch(0.42 0 0);
-  --edge-stroke-hover: oklch(0.62 0 0);
+  --edge-stroke: #525352;
+  --edge-stroke-hover: #8a8b8a;
 
-  --surface-0: oklch(26.86% 0 89.88);
-  --surface-1: oklch(20.46% 0 89.88);
-  --surface-2: hsl(0, 0%, 17%);
-  --surface-3: oklch(31.71% 0 89.88);
-  --surface-segment-active: oklch(38.67% 0 89.88);
-  --ndv-bg: hsl(0, 0%, 17%);
+  --surface-0: #252625;
+  --surface-1: #1e1f1e;
+  --surface-2: #2c2d2c;
+  --surface-3: #363736;
+  --surface-segment-active: #444544;
+  --ndv-bg: #252625;
 
-  --text-primary: #ffffff;
-  --text-secondary: oklch(92.19% 0 89.88);
-  --text-muted: oklch(79.21% 0 89.88);
-  --text-disabled: oklch(55.55% 0 89.88);
+  --text-primary: #fafafa;
+  --text-secondary: #e2e3e2;
+  --text-muted: #b4b6b4;
+  --text-disabled: #757775;
 
   --border-color: oklch(100% 0 89.88 / 0.15);
   --border-strong: oklch(100% 0 89.88 / 0.25);

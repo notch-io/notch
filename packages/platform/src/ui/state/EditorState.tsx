@@ -36,9 +36,16 @@ import {
   validateWorkflow,
 } from "../api/index.ts";
 import {
+  canvasHorizontalStep,
   computeCenteredLayout,
   type ICanvasPoint,
 } from "../canvas/AutoLayout.ts";
+import {
+  addConnectionSafe,
+  deriveWorkflowName,
+  renameNodeInWorkflow,
+  uniqueNodeName,
+} from "./WorkflowGraphOps.ts";
 
 export type ActiveTab = "editor" | "secrets" | "logs";
 export type RightDrawerMode = "none" | "nodes" | "yaml";
@@ -55,6 +62,7 @@ export interface IEditorContextValue {
   pinnedOutputs: Record<string, Record<string, Item[]>>;
   nodeStatuses: Record<string, INodeRunSummary>;
   nodeIo: Record<string, INodeIoSnapshot>;
+  nodeErrors: Record<string, string>;
   lastRun: IRunWorkflowResponse | undefined;
   isRunning: boolean;
   runningNodeName: string | undefined;
@@ -64,7 +72,6 @@ export interface IEditorContextValue {
   selectedNodeName: string | undefined;
   ndvNodeName: string | undefined;
   logsOpen: boolean;
-  sidebarExpanded: boolean;
   theme: ThemeMode;
   toast: string | undefined;
 
@@ -76,7 +83,6 @@ export interface IEditorContextValue {
   setSelectedNodeName: (name: string | undefined) => void;
   setNdvNodeName: (name: string | undefined) => void;
   setLogsOpen: (open: boolean) => void;
-  setSidebarExpanded: (expanded: boolean) => void;
   toggleTheme: () => void;
   showToast: (msg: string) => void;
 
@@ -127,19 +133,6 @@ function detectInitialTheme(): ThemeMode {
   return "light";
 }
 
-function uniqueNodeName(
-  base: string,
-  existing: IWorkflowNodeDefinition[],
-): string {
-  const clean = base.replace(/[^A-Za-z0-9_]/g, "");
-  const initial = clean.charAt(0).toUpperCase() + clean.slice(1) || "Node";
-  const taken = new Set(existing.map((n) => n.name));
-  if (!taken.has(initial)) return initial;
-  let i = 2;
-  while (taken.has(`${initial}${i}`)) i++;
-  return `${initial}${i}`;
-}
-
 export function EditorProvider({
   children,
 }: {
@@ -164,6 +157,7 @@ export function EditorProvider({
     Record<string, INodeRunSummary>
   >({});
   const [nodeIo, setNodeIo] = useState<Record<string, INodeIoSnapshot>>({});
+  const [nodeErrors, setNodeErrors] = useState<Record<string, string>>({});
   const [lastRun, setLastRun] = useState<IRunWorkflowResponse | undefined>(
     undefined,
   );
@@ -183,7 +177,6 @@ export function EditorProvider({
   );
   const [ndvNodeName, setNdvNodeName] = useState<string | undefined>(undefined);
   const [logsOpen, setLogsOpen] = useState(false);
-  const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(detectInitialTheme);
   const [toast, setToast] = useState<string | undefined>(undefined);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -318,6 +311,10 @@ export function EditorProvider({
         }
         const nextDef: IWorkflowDefinition = {
           ...prev,
+          name:
+            prev.nodes.length === 0
+              ? deriveWorkflowName(prev.name, schema.name)
+              : prev.name,
           nodes: [...prev.nodes, newNode],
           connections: nextConnections,
         };
@@ -325,7 +322,10 @@ export function EditorProvider({
           if (at) return { ...posPrev, [name]: at };
           if (pendingConnectFrom && posPrev[pendingConnectFrom.nodeName]) {
             const src = posPrev[pendingConnectFrom.nodeName]!;
-            return { ...posPrev, [name]: { x: src.x + 224, y: src.y } };
+            return {
+              ...posPrev,
+              [name]: { x: src.x + canvasHorizontalStep, y: src.y },
+            };
           }
           return computeCenteredLayout(nextDef, posPrev);
         });
@@ -357,42 +357,32 @@ export function EditorProvider({
 
   const renameNode = useCallback(
     (oldName: string, rawNewName: string): boolean => {
-      const newName = rawNewName.trim();
-      if (!newName || newName === oldName) return false;
-      if (workflow.nodes.some((n) => n.name === newName)) {
-        showToast(`Node "${newName}" already exists`);
+      const res = renameNodeInWorkflow(workflow, oldName, rawNewName);
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
         return false;
       }
-      setWorkflow((prev) => {
-        const nextDef: IWorkflowDefinition = {
-          ...prev,
-          nodes: prev.nodes.map((n) =>
-            n.name === oldName ? { ...n, name: newName } : n,
-          ),
-          connections: prev.connections.map((c) => ({
-            ...c,
-            from: c.from === oldName ? newName : c.from,
-            to: c.to === oldName ? newName : c.to,
-          })),
-        };
-        void runValidation(nextDef);
-        return nextDef;
-      });
-      setPositions((prev) => {
-        if (!prev[oldName]) return prev;
-        const { [oldName]: pt, ...rest } = prev;
-        return { ...rest, [newName]: pt! };
-      });
-      setPinnedOutputs((prev) => {
-        if (!prev[oldName]) return prev;
-        const { [oldName]: pin, ...rest } = prev;
-        return { ...rest, [newName]: pin! };
-      });
+      const { newName, workflow: nextDef } = res;
+      setWorkflow(nextDef);
+      void runValidation(nextDef);
+      const migrateRecord = <T,>(prev: Record<string, T>) => {
+        if (!(oldName in prev)) return prev;
+        const { [oldName]: val, ...rest } = prev;
+        return { ...rest, [newName]: val! };
+      };
+      setPositions(migrateRecord);
+      setPinnedOutputs(migrateRecord);
+      setNodeStatuses(migrateRecord);
+      setNodeIo(migrateRecord);
+      setNodeErrors(migrateRecord);
       setSelectedNodeName((s) => (s === oldName ? newName : s));
       setNdvNodeName((s) => (s === oldName ? newName : s));
+      setPendingConnectFrom((p) =>
+        p && p.nodeName === oldName ? { ...p, nodeName: newName } : p,
+      );
       return true;
     },
-    [runValidation, showToast, workflow.nodes],
+    [runValidation, showToast, workflow],
   );
 
   const removeNode = useCallback(
@@ -424,22 +414,15 @@ export function EditorProvider({
 
   const addConnection = useCallback(
     (conn: IWorkflowConnectionDefinition) => {
-      if (conn.from === conn.to) return;
-      setWorkflow((prev) => {
-        const exists = prev.connections.some(
-          (c) =>
-            c.from === conn.from &&
-            c.to === conn.to &&
-            (c.fromOutput ?? "main") === (conn.fromOutput ?? "main") &&
-            (c.toInput ?? "main") === (conn.toInput ?? "main"),
-        );
-        if (exists) return prev;
-        const nextDef = { ...prev, connections: [...prev.connections, conn] };
-        void runValidation(nextDef);
-        return nextDef;
-      });
+      const res = addConnectionSafe(workflow, conn);
+      if (!res.ok) {
+        showToast(res.reason);
+        return;
+      }
+      setWorkflow(res.workflow);
+      void runValidation(res.workflow);
     },
-    [runValidation],
+    [runValidation, showToast, workflow],
   );
 
   const removeConnection = useCallback(
@@ -505,8 +488,15 @@ export function EditorProvider({
       if (res.diagnostics) setDiagnostics(res.diagnostics);
       if (!res.ok) {
         setLogsOpen(true);
+        if (res.error?.node) {
+          setNodeErrors((prev) => ({
+            ...prev,
+            [res.error!.node!]: res.error!.message,
+          }));
+        }
         showToast(res.error?.message ?? "Workflow run failed");
       } else {
+        setNodeErrors({});
         showToast(`Workflow succeeded (${res.nodes.length} node(s))`);
       }
     } catch (err) {
@@ -542,6 +532,24 @@ export function EditorProvider({
             upstreamOutputs[conn.from] = Object.values(fromOut).flat();
           }
         }
+        const targetNode = workflow.nodes.find((n) => n.name === nodeName);
+        const targetSchema = targetNode
+          ? schemas.get(targetNode.type)
+          : undefined;
+        const isStarter =
+          targetSchema?.kind === "trigger" || targetSchema?.kind === "webhook";
+        const hasAnyInput = Object.values(inputPorts).some(
+          (arr) => arr.length > 0,
+        );
+        if (!isStarter && !hasAnyInput) {
+          const firstIn =
+            resolvedPorts[nodeName]?.inputs[0] ??
+            (Array.isArray(targetSchema?.inputs)
+              ? targetSchema.inputs[0]
+              : undefined) ??
+            "main";
+          inputPorts[firstIn] = [{ json: {} }];
+        }
         const res = await runSingleNode({
           workflow,
           nodeName,
@@ -565,8 +573,17 @@ export function EditorProvider({
         }));
         if (res.diagnostics) setDiagnostics(res.diagnostics);
         if (!res.ok) {
-          showToast(res.error?.message ?? `Node "${nodeName}" failed`);
+          const msg =
+            res.error?.message ??
+            res.diagnostics?.[0]?.message ??
+            `Node "${nodeName}" failed`;
+          setNodeErrors((prev) => ({ ...prev, [nodeName]: msg }));
+          showToast(msg);
         } else {
+          setNodeErrors((prev) => {
+            const { [nodeName]: _drop, ...rest } = prev;
+            return rest;
+          });
           showToast(
             `Executed "${nodeName}" (${res.itemsOut} item(s), ${res.ms}ms)`,
           );
@@ -578,7 +595,16 @@ export function EditorProvider({
         setIsRunning(false);
       }
     },
-    [isRunning, nodeIo, pinnedOutputs, showToast, sourcePath, workflow],
+    [
+      isRunning,
+      nodeIo,
+      pinnedOutputs,
+      resolvedPorts,
+      schemas,
+      showToast,
+      sourcePath,
+      workflow,
+    ],
   );
 
   const cancelActiveRun = useCallback(async () => {
@@ -603,6 +629,7 @@ export function EditorProvider({
       pinnedOutputs,
       nodeStatuses,
       nodeIo,
+      nodeErrors,
       lastRun,
       isRunning,
       runningNodeName,
@@ -612,7 +639,6 @@ export function EditorProvider({
       selectedNodeName,
       ndvNodeName,
       logsOpen,
-      sidebarExpanded,
       theme,
       toast,
       setActiveTab,
@@ -621,7 +647,6 @@ export function EditorProvider({
       setSelectedNodeName,
       setNdvNodeName,
       setLogsOpen,
-      setSidebarExpanded,
       toggleTheme,
       showToast,
       loadWorkflow,
@@ -661,6 +686,7 @@ export function EditorProvider({
       ndvNodeName,
       newWorkflow,
       nodeIo,
+      nodeErrors,
       nodeStatuses,
       pendingConnectFrom,
       pinnedOutputs,
@@ -682,7 +708,6 @@ export function EditorProvider({
       setWorkflowLog,
       setWorkflowName,
       showToast,
-      sidebarExpanded,
       sourcePath,
       theme,
       toast,

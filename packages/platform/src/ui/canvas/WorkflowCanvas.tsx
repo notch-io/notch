@@ -6,6 +6,15 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  CloseIcon,
+  FitViewIcon,
+  MinusIcon,
+  PlayIcon,
+  PlusIcon,
+  StopIcon,
+  TidyIcon,
+} from "../layout/index.ts";
 import { useEditor } from "../state/index.ts";
 import { canvasNodeSize, type ICanvasPoint } from "./AutoLayout.ts";
 import { CanvasEdgeLayer, type ICanvasEdgeItem } from "./CanvasEdge.tsx";
@@ -86,6 +95,25 @@ export function WorkflowCanvas() {
       setInitialized(true);
     }
   }, [initialized]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "Escape") {
+        setSelectedNodeName(undefined);
+        setRightDrawer("none");
+      } else if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        selectedNodeName
+      ) {
+        e.preventDefault();
+        removeNode(selectedNodeName);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [removeNode, selectedNodeName, setRightDrawer, setSelectedNodeName]);
 
   const toWorld = (clientX: number, clientY: number): ICanvasPoint => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -261,7 +289,7 @@ export function WorkflowCanvas() {
                 setHoveredEdge(undefined);
               }}
             >
-              ✕
+              <CloseIcon size={11} />
             </button>
           );
         })}
@@ -341,29 +369,18 @@ export function WorkflowCanvas() {
       </div>
 
       {workflow.nodes.length === 0 && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "12px",
-            pointerEvents: "none",
-          }}
-        >
-          <div style={{ color: "var(--text-muted)", fontSize: "14px" }}>
-            Empty workflow — add a trigger node or import a YAML file.
-          </div>
+        <div class="canvas-empty-overlay">
           <button
             type="button"
-            class="btn btn-primary"
-            style={{ pointerEvents: "auto" }}
+            class="canvas-empty-box"
+            title="Add first step"
             onClick={() => setRightDrawer("nodes")}
           >
-            + Add first node
+            <PlusIcon size={28} />
           </button>
+          <div style={{ color: "var(--text-muted)", fontSize: "13px" }}>
+            Add first step...
+          </div>
         </div>
       )}
 
@@ -373,41 +390,51 @@ export function WorkflowCanvas() {
           class="btn"
           onClick={() => setRightDrawer("nodes")}
         >
-          + Nodes
+          <PlusIcon size={14} />
+          Nodes
         </button>
       </div>
 
       <div class="canvas-controls">
         <button
           type="button"
-          class="btn btn-sm"
+          class="btn btn-sm btn-icon"
           title="Zoom out"
           onClick={() =>
             setZoom((z) => Math.max(0.3, Number((z - 0.1).toFixed(2))))
           }
         >
-          −
+          <MinusIcon size={13} />
         </button>
         <button
           type="button"
           class="btn btn-sm"
-          title="Reset zoom"
-          onClick={() => {
-            fitCenter();
-            resetLayoutToCenter();
-          }}
+          title="Fit to view"
+          onClick={fitCenter}
         >
+          <FitViewIcon size={13} />
           {Math.round(zoom * 100)}%
         </button>
         <button
           type="button"
-          class="btn btn-sm"
+          class="btn btn-sm btn-icon"
           title="Zoom in"
           onClick={() =>
             setZoom((z) => Math.min(2.2, Number((z + 0.1).toFixed(2))))
           }
         >
-          +
+          <PlusIcon size={13} />
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm btn-icon"
+          title="Tidy workflow layout"
+          onClick={() => {
+            fitCenter();
+            resetLayoutToCenter();
+          }}
+        >
+          <TidyIcon size={13} />
         </button>
       </div>
 
@@ -419,7 +446,8 @@ export function WorkflowCanvas() {
             disabled={workflow.nodes.length === 0}
             onClick={() => void runCurrentWorkflow()}
           >
-            ▶ Run Workflow
+            <PlayIcon size={13} />
+            Execute Workflow
           </button>
         ) : (
           <button
@@ -427,7 +455,8 @@ export function WorkflowCanvas() {
             class="btn btn-danger"
             onClick={() => void cancelActiveRun()}
           >
-            ■ Stop
+            <StopIcon size={12} />
+            Stop
           </button>
         )}
       </div>

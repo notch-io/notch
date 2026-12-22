@@ -1,12 +1,13 @@
 /**
- * Right-side `385px` Nodes Creator Drawer matching n8n's `NodeCreator.vue`,
- * populated straight from `NodeRegistry` (`action.yaml` schemas).
+ * Right-side Nodes Creator Drawer populated straight from `NodeRegistry`
+ * (`action.yaml` schemas).
  *
  * @module @notch/platform/ui/drawer
  */
 
 import type { IActionSchema } from "@notch/workflow";
 import { useMemo, useState } from "preact/hooks";
+import { CloseIcon } from "../layout/index.ts";
 import { useEditor } from "../state/index.ts";
 
 export function NodesDrawer() {
@@ -61,8 +62,13 @@ export function NodesDrawer() {
             <div class="form-hint">Output: {pendingConnectFrom.outputPort}</div>
           )}
         </div>
-        <button type="button" class="btn btn-sm btn-ghost" onClick={close}>
-          ✕
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost btn-icon"
+          onClick={close}
+          aria-label="Close nodes drawer"
+        >
+          <CloseIcon size={14} />
         </button>
       </div>
 
@@ -96,12 +102,12 @@ export function NodesDrawer() {
             <div key={kind} style={{ marginBottom: "18px" }}>
               <div
                 style={{
-                  fontSize: "11px",
+                  fontSize: "12.5px",
                   fontWeight: 600,
                   textTransform: "uppercase",
                   letterSpacing: "0.05em",
                   color: "var(--text-muted)",
-                  padding: "0 12px 6px",
+                  padding: "0 14px 8px",
                 }}
               >
                 {kind}s ({list.length})
@@ -122,7 +128,7 @@ export function NodesDrawer() {
                       justifyContent: "space-between",
                     }}
                   >
-                    <span style={{ fontWeight: 600, fontSize: "13px" }}>
+                    <span style={{ fontWeight: 600, fontSize: "15px" }}>
                       {schema.name}
                     </span>
                     <span class="form-hint">{schema.version ?? "1.0.0"}</span>
@@ -146,7 +152,7 @@ export function NodesDrawer() {
           >
             <div
               style={{
-                fontSize: "11px",
+                fontSize: "12.5px",
                 fontWeight: 600,
                 color: "var(--color-danger)",
                 marginBottom: "6px",

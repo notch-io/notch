@@ -1,5 +1,5 @@
 /**
- * Root layout shell combining header, left sidebar, main workspace view,
+ * Root layout shell combining header, main workspace view,
  * right drawers (`Nodes` / `YAML Preview`), bottom Logs panel, NDV modal, and toast.
  *
  * @module @notch/platform/ui/layout
@@ -11,7 +11,6 @@ import { NdvModal } from "../ndv/index.ts";
 import { useEditor } from "../state/index.ts";
 import { LogsView, SecretsView } from "../views/index.ts";
 import { BottomLogsPanel } from "./BottomLogsPanel.tsx";
-import { LeftSidebar } from "./LeftSidebar.tsx";
 import { MainHeader } from "./MainHeader.tsx";
 
 export function AppShell() {
@@ -21,7 +20,6 @@ export function AppShell() {
     <div class="app-shell">
       <MainHeader />
       <div class="app-body">
-        <LeftSidebar />
         <main class="app-main">
           {activeTab === "editor" && (
             <>

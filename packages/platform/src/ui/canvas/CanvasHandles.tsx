@@ -1,10 +1,10 @@
 /**
- * Input/output dot handles and unconnected `+` stubs matching n8n's
- * `CanvasHandleDot.vue` and `CanvasHandlePlus.vue`.
+ * Input/output dot handles and unconnected `+` stubs on canvas nodes.
  *
  * @module @notch/platform/ui/canvas
  */
 
+import { PlusIcon } from "../layout/index.ts";
 import { canvasNodeSize } from "./AutoLayout.ts";
 
 /** Computes vertical pixel offset for port `index` out of `count`. */
@@ -99,7 +99,7 @@ export function CanvasHandles({
                     onPlusClick(port);
                   }}
                 >
-                  +
+                  <PlusIcon size={13} />
                 </button>
               </div>
             )}

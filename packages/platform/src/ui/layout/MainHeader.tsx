@@ -1,5 +1,5 @@
 /**
- * Top 65px header bar matching n8n's `MainHeader.vue` with centered overlapping
+ * Top header bar with centered overlapping segmented tabs (`Editor | Secrets | Logs`),
  * segmented tabs (`Editor | Secrets | Logs`), workflow title editing, validation
  * badge, and Import / Save / Export YAML dialogs.
  *
@@ -13,6 +13,8 @@ import {
   saveWorkflowFile,
 } from "../api/index.ts";
 import { type ActiveTab, useEditor } from "../state/index.ts";
+import { handleTextareaTab } from "../ndv/index.ts";
+import { MoonIcon, NotchLogo, SunIcon } from "./Icons.tsx";
 
 export function MainHeader() {
   const {
@@ -27,6 +29,8 @@ export function MainHeader() {
     setSourcePath,
     setRightDrawer,
     rightDrawer,
+    theme,
+    toggleTheme,
     showToast,
   } = useEditor();
 
@@ -86,7 +90,7 @@ export function MainHeader() {
       a.download = `${workflow.name || "workflow"}.yaml`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast("Exported pure notch: 1 YAML");
+      showToast("Downloaded workflow YAML");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Export failed");
     }
@@ -102,23 +106,7 @@ export function MainHeader() {
     <>
       <header class="main-header">
         <div class="header-left">
-          <span
-            style={{
-              width: "26px",
-              height: "26px",
-              borderRadius: "6px",
-              background: "var(--color-coral)",
-              color: "#fff",
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontWeight: 700,
-              fontSize: "13px",
-              flexShrink: 0,
-            }}
-          >
-            N
-          </span>
+          <NotchLogo size={28} />
           <input
             class="workflow-name-input"
             value={workflow.name}
@@ -189,6 +177,19 @@ export function MainHeader() {
           >
             Save
           </button>
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost btn-icon"
+            onClick={toggleTheme}
+            title={
+              theme === "dark"
+                ? "Switch to light theme"
+                : "Switch to dark theme"
+            }
+            aria-label="Toggle theme"
+          >
+            {theme === "dark" ? <SunIcon size={15} /> : <MoonIcon size={15} />}
+          </button>
         </div>
       </header>
 
@@ -219,6 +220,7 @@ export function MainHeader() {
                 rows={8}
                 placeholder="notch: 1&#10;name: my-workflow&#10;nodes: []&#10;connections: []"
                 value={importText}
+                onKeyDown={(e) => handleTextareaTab(e, setImportText)}
                 onInput={(e) =>
                   setImportText((e.target as HTMLTextAreaElement).value)
                 }
@@ -260,8 +262,7 @@ export function MainHeader() {
           <div class="modal-card">
             <h3 style={{ margin: "0 0 12px" }}>Save Workflow YAML</h3>
             <p class="form-hint" style={{ marginTop: 0 }}>
-              Writes pure <code>notch: 1</code> YAML with no canvas coordinates
-              or pinned data.
+              Choose a file path to save this workflow as YAML.
             </p>
             <div class="form-field">
               <label class="form-label">Absolute destination path</label>

@@ -1,8 +1,10 @@
 /**
- * Floating toolbar above each canvas node matching n8n's `CanvasNodeToolbar.vue`.
+ * Floating action toolbar above each canvas node.
  *
  * @module @notch/platform/ui/canvas
  */
+
+import { PinIcon, PlayIcon, PowerIcon, TrashIcon } from "../layout/index.ts";
 
 export interface INodeHoverToolbarProps {
   disabled: boolean;
@@ -38,7 +40,7 @@ export function NodeHoverToolbar({
             onExecute();
           }}
         >
-          ▶
+          <PlayIcon size={13} />
         </button>
         <button
           type="button"
@@ -50,7 +52,7 @@ export function NodeHoverToolbar({
             onTogglePin();
           }}
         >
-          ◈
+          <PinIcon size={13} />
         </button>
         <button
           type="button"
@@ -61,7 +63,7 @@ export function NodeHoverToolbar({
             onToggleDisabled();
           }}
         >
-          ⏻
+          <PowerIcon size={13} />
         </button>
         <button
           type="button"
@@ -72,7 +74,7 @@ export function NodeHoverToolbar({
             onDelete();
           }}
         >
-          ✕
+          <TrashIcon size={13} />
         </button>
       </div>
     </div>

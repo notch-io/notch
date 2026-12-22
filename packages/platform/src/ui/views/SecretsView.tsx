@@ -133,10 +133,10 @@ export function SecretsView() {
           }}
         >
           <div>
-            <h2 style={{ margin: "0 0 4px", fontSize: "18px" }}>Secrets</h2>
+            <h2 style={{ margin: "0 0 4px", fontSize: "20px" }}>Secrets</h2>
             <div class="form-hint">
-              Stored in <code>{secretsPath}</code> (mode <code>0o600</code>).
-              Masked by default; redacted automatically in logs.
+              Manage credentials referenced via <code>$secrets</code> in your
+              workflows. Saved locally in <code>{secretsPath}</code>.
             </div>
           </div>
           <button
@@ -207,7 +207,7 @@ export function SecretsView() {
                       {isShown ? revealed[id] : "••••••••••••"}
                     </td>
                     <td>
-                      <code style={{ fontSize: "11px" }}>
+                      <code style={{ fontSize: "13px" }}>
                         {entry.reference}
                       </code>
                     </td>

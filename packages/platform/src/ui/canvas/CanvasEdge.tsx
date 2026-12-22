@@ -1,5 +1,5 @@
 /**
- * SVG edge renderer with n8n's `2px` square-cap bezier/loop stroke and arrow marker.
+ * SVG edge renderer with `2px` square-cap bezier/loop stroke and arrow marker.
  *
  * @module @notch/platform/ui/canvas
  */
@@ -72,7 +72,7 @@ export function CanvasEdgeLayer({
       {draftEdge && (
         <path
           class="canvas-edge-path"
-          style={{ strokeDasharray: "6,4", stroke: "var(--color-coral)" }}
+          style={{ strokeDasharray: "6,4", stroke: "var(--color-brand)" }}
           d={computeEdgePath(draftEdge.source, draftEdge.target).d}
         />
       )}

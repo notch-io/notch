@@ -1,13 +1,22 @@
 /**
- * Canvas node card matching n8n's `96×96px` anatomy (`36px 16px 16px 36px` left
- * radius for triggers, conic running ring, bottom-right status icon, top-right
- * settings icons, disabled strikethrough, centered title/subtitle below card).
+ * Canvas node card (`104×104px` card, rounded trigger left radius, conic running
+ * ring, bottom-right status icon, top-right settings icons, disabled
+ * strikethrough, and centered title/subtitle below card).
  *
  * @module @notch/platform/ui/canvas
  */
 
 import type { INodeRunSummary } from "@notch/core";
 import type { IActionSchema, IWorkflowNodeDefinition } from "@notch/workflow";
+import {
+  ActionKindIcon,
+  AlertIcon,
+  CheckIcon,
+  PinIcon,
+  RetryIcon,
+  TriggerKindIcon,
+  WebhookKindIcon,
+} from "../layout/index.ts";
 import type { ICanvasPoint } from "./AutoLayout.ts";
 import { CanvasHandles } from "./CanvasHandles.tsx";
 import { NodeHoverToolbar } from "./NodeHoverToolbar.tsx";
@@ -32,11 +41,6 @@ export interface ICanvasNodeProps {
   onStartConnect: (outputPort: string, e: PointerEvent) => void;
   onCompleteConnect: (inputPort: string, e: PointerEvent) => void;
   onPlusClick: (outputPort: string) => void;
-}
-
-function glyphForType(nodeType: string): string {
-  const clean = nodeType.replace(/[^A-Za-z0-9]/g, "");
-  return (clean.slice(0, 2) || "N").toUpperCase();
 }
 
 export function CanvasNode({
@@ -111,16 +115,28 @@ export function CanvasNode({
         <span
           class={`canvas-node-glyph${isTrigger ? " trigger" : isWebhook ? " webhook" : ""}`}
         >
-          {glyphForType(node.type)}
+          {isTrigger ? (
+            <TriggerKindIcon size={32} />
+          ) : isWebhook ? (
+            <WebhookKindIcon size={32} />
+          ) : (
+            <ActionKindIcon size={32} />
+          )}
         </span>
 
         {(node.retry ||
           node.onError === "continue" ||
           node.onError === "error") && (
           <div class="canvas-node-settings-icons">
-            {node.retry && <span title="Retry enabled">↻</span>}
+            {node.retry && (
+              <span title="Retry enabled">
+                <RetryIcon size={12} />
+              </span>
+            )}
             {node.onError && node.onError !== "stop" && (
-              <span title={`onError: ${node.onError}`}>!</span>
+              <span title={`onError: ${node.onError}`}>
+                <AlertIcon size={12} />
+              </span>
             )}
           </div>
         )}
@@ -142,11 +158,13 @@ export function CanvasNode({
                 : `${status?.status ?? ""} (${status?.ms ?? 0}ms)`
             }
           >
-            {effectiveStatus === "success"
-              ? "✓"
-              : effectiveStatus === "error"
-                ? "!"
-                : "◈"}
+            {effectiveStatus === "success" ? (
+              <CheckIcon size={13} />
+            ) : effectiveStatus === "error" ? (
+              <AlertIcon size={13} />
+            ) : (
+              <PinIcon size={12} />
+            )}
           </div>
         )}
 

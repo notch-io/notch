@@ -6,6 +6,7 @@
  */
 
 import { useEditor } from "../state/index.ts";
+import { ChevronIcon } from "./Icons.tsx";
 
 export function BottomLogsPanel() {
   const { logsOpen, setLogsOpen, lastRun, diagnostics, setActiveTab } =
@@ -15,7 +16,12 @@ export function BottomLogsPanel() {
     <section class={`logs-panel${logsOpen ? " open" : ""}`}>
       <div class="logs-header" onClick={() => setLogsOpen(!logsOpen)}>
         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-          <span>{logsOpen ? "▾" : "▸"} Logs</span>
+          <span
+            style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+          >
+            <ChevronIcon size={13} direction={logsOpen ? "down" : "right"} />
+            Logs
+          </span>
           {lastRun && (
             <span
               class={`badge ${lastRun.ok ? "badge-success" : "badge-danger"}`}
@@ -109,8 +115,7 @@ export function BottomLogsPanel() {
 
           {diagnostics.length === 0 && !lastRun && (
             <div style={{ color: "var(--text-muted)" }}>
-              No run output yet. Click Run on the canvas to execute the
-              workflow.
+              No output yet. Execute the workflow to see run details here.
             </div>
           )}
         </div>

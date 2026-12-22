@@ -1,5 +1,5 @@
 /**
- * SVG edge path math mirroring n8n's `CanvasEdge.vue`:
+ * SVG edge path math for canvas connections:
  * - Forward edges: smooth cubic bezier (`0.25` curvature).
  * - Backward edges (`sourceX - 20 > targetX`): rounded loop routing `+130px` below.
  *

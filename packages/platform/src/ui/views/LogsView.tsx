@@ -71,12 +71,11 @@ export function LogsView() {
           }}
         >
           <div>
-            <h2 style={{ margin: "0 0 4px", fontSize: "18px" }}>
-              Workflow Log File (Read-Only)
+            <h2 style={{ margin: "0 0 4px", fontSize: "20px" }}>
+              Workflow Logs
             </h2>
             <div class="form-hint">
-              Reads Notch's rotating, secret-redacted JSONL logs directly from
-              disk.
+              Inspect execution logs recorded for your workflows.
             </div>
           </div>
           <button
@@ -135,12 +134,8 @@ export function LogsView() {
           }}
         >
           <div>
-            <h2 style={{ margin: "0 0 4px", fontSize: "18px" }}>
-              Run Journal (Read-Only)
-            </h2>
-            <div class="form-hint">
-              Recorded runs from <code>~/.notch/journal/*.jsonl</code>.
-            </div>
+            <h2 style={{ margin: "0 0 4px", fontSize: "20px" }}>Recent Runs</h2>
+            <div class="form-hint">History of recent workflow executions.</div>
           </div>
           <button
             type="button"

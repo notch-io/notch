@@ -1,4 +1,4 @@
 export { AppShell } from "./AppShell.tsx";
 export { BottomLogsPanel } from "./BottomLogsPanel.tsx";
-export { LeftSidebar } from "./LeftSidebar.tsx";
+export * from "./Icons.tsx";
 export { MainHeader } from "./MainHeader.tsx";

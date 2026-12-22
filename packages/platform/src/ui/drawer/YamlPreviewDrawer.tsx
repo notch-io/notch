@@ -6,6 +6,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { exportWorkflowYaml } from "../api/index.ts";
+import { CloseIcon } from "../layout/index.ts";
 import { useEditor } from "../state/index.ts";
 
 export function YamlPreviewDrawer() {
@@ -34,7 +35,7 @@ export function YamlPreviewDrawer() {
       <div class="drawer-header">
         <div>
           <h3 class="drawer-title">Workflow YAML</h3>
-          <div class="form-hint">Pure notch: 1 output (no x/y or pins)</div>
+          <div class="form-hint">Live generated YAML for this workflow</div>
         </div>
         <div style={{ display: "flex", gap: "6px" }}>
           <button
@@ -46,10 +47,11 @@ export function YamlPreviewDrawer() {
           </button>
           <button
             type="button"
-            class="btn btn-sm btn-ghost"
+            class="btn btn-sm btn-ghost btn-icon"
             onClick={() => setRightDrawer("none")}
+            aria-label="Close YAML preview"
           >
-            ✕
+            <CloseIcon size={14} />
           </button>
         </div>
       </div>

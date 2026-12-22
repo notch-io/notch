@@ -2,6 +2,21 @@
 
 All notable changes to Notch are documented in this file.
 
+## [1.1.1] - 2026-12-22
+
+### Added
+- Standalone plain-HTTP visual workflow editor (`@notch/platform` & `notch platform`) with a Preact canvas, 3-pane Node Details View (NDV), YAML preview/import/export, and masked secrets/logs views.
+- Opt-in `pinnedOutputs`, `captureNodeOutputs`, and `WorkflowExecutor.runSingleNode()` in `@notch/core` for in-memory editor testing.
+- Interactive draggable JSON field tree and table column mapping (`={{ $json.<path> }}`) in NDV `DataPane` + `SchemaForm`, live upstream input resolution, and inline node execution error banners.
+- Pure graph helpers (`WorkflowGraphOps`) for predictable Title Case node naming, untitled workflow slug derivation, self-loop/duplicate/cycle prevention, and `$node[...]` expression reference updates on node rename.
+- `Tab`/`Shift+Tab` indentation and `Shift+Enter` multiline expansion in NDV and YAML textareas, plus draft preservation for `json`, `record`, and `string[]` fields.
+
+### Changed & Fixed
+- Relicense repository from Apache-2.0 to `AGPL-3.0-only`.
+- Adopted Notch brand palette (`#F67C9D`, `#1E1F1E`, `#FAFAFA`), Notch SVG logo/icons, modular CSS stylesheets, and readable typography without a left sidebar.
+- Scoped `/api/run-node` validation to the target node and its ancestors (with a synthetic trigger for standalone action nodes) and supplied a default empty item when executing unlinked action nodes.
+- Updated `.github/workflows/ci.yml` to build `@notch/platform` UI before `bun check` / `bun test` and removed per-push runs on `main`.
+
 ## [1.1.0] - 2026-12-18
 
 ### Added

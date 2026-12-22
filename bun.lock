@@ -10,7 +10,7 @@
     },
     "packages/cli": {
       "name": "@notch/cli",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "bin": {
         "notch": "./src/index.ts",
       },
@@ -24,7 +24,7 @@
     },
     "packages/core": {
       "name": "@notch/core",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "dependencies": {
         "@notch/node-api": "workspace:*",
         "@notch/workflow": "workspace:*",
@@ -32,11 +32,11 @@
     },
     "packages/node-api": {
       "name": "@notch/node-api",
-      "version": "1.1.0",
+      "version": "1.1.1",
     },
     "packages/platform": {
       "name": "@notch/platform",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "dependencies": {
         "@notch/core": "workspace:*",
         "@notch/node-api": "workspace:*",
@@ -46,7 +46,7 @@
     },
     "packages/workflow": {
       "name": "@notch/workflow",
-      "version": "1.1.0",
+      "version": "1.1.1",
     },
   },
   "packages": {
